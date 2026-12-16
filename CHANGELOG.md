@@ -2,6 +2,26 @@
 
 本项目的显著变更记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-16
+
+### 新增
+
+- 可配置修订阈值 `revisionThreshold`：`blocking`（仅阻断级问题触发修订）、`major`（默认，阻断级与 major 级问题触发修订，保持原有行为）、`minor`（任何级别的问题都触发修订）。统一作用于大纲双审阅、逐段写作审阅与全文一致性检查；非枚举值在加载时以 `INVALID_CONFIG` 拒绝。
+- 修订阈值按审阅员列出的具体问题与严重度判定：`minor` 下 `pass` 但附带 minor 观察也会进入修订；`blocking` 下仅列 major 问题的 `revise` 不再触发修订；非 `pass` 却未列出任何问题时仍 fail closed。机械字数检查属于硬约束，不受阈值放宽影响。
+
+### 变更
+
+- 提高默认修订/重试预算：`maxOutlineRounds` 2 → 5、`maxUnitRepairs` 2 → 3、`maxConsistencyRounds` 2 → 4、`maxPolishRetries` 2 → 3；`cordis.patch.yml` 默认配置同步更新。
+- 警告与诊断信息完整落盘：降级警告、审阅与保真复核的具体问题及建议、事实核验理由、写作者自报未解决问题、润色拒绝原因、收尾失败信息与阻塞原因不再在引擎组装、写状态或写 `report.json`、`facts.json`、`polish-log.jsonl` 等产物时截断；仅面向模型的单次问题预览保持缩写。
+- 文档更新：README 配置表、稳定性说明与验证状态，技能操作手册中的默认预算与阈值说明，插件加载日志补充 `revisionThreshold`。
+
+### 验证
+
+- 新增 13 项回归测试覆盖阈值枚举与默认预算、三阶段阈值触发/放行、非通过但无具体问题的 fail-closed、提高后默认预算的真实行为，以及长警告/审阅诊断在磁盘产物中的完整保留；全量 90 项测试通过。
+- v0.2.0 已在真实 DSH 进程中完成安装加载与真实子代理/模型端到端成稿验证；v0.3.0 的改动尚未重新运行真实模型端到端。
+
+[0.3.0]: https://github.com/Antigen-1/dsh-progressive-writing/releases/tag/v0.3.0
+
 ## [0.2.0] - 2026-12-16
 
 ### 新增
@@ -23,7 +43,7 @@
 
 ### 已知限制
 
-- 仍未在真实 DSH 进程中安装加载或进行真实模型/联网端到端成稿验证。
+- 发布时尚未在真实 DSH 进程中安装加载或进行真实模型/联网端到端成稿验证（发布后已补充真实 DSH 安装加载与端到端成稿验证，见 0.3.0）。
 
 [0.2.0]: https://github.com/Antigen-1/dsh-progressive-writing/releases/tag/v0.2.0
 

@@ -16,9 +16,10 @@
         hostRolePresets: true
         researchEnabled: true
         caseFetchEnabled: true
-        maxOutlineRounds: 2
-        maxUnitRepairs: 2
-        maxConsistencyRounds: 2
-        maxPolishRetries: 2
+        maxOutlineRounds: 5
+        maxUnitRepairs: 3
+        maxConsistencyRounds: 4
+        maxPolishRetries: 3
+        revisionThreshold: major
         maxParallel: 3
         maxSubagentRetries: 1

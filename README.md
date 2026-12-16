@@ -2,7 +2,7 @@
 
 面向 **DeepSeek Harness（DSH）** 的渐进式写作工作流插件，为 flash / 小参数模型设计：把一篇长文拆成确定性阶段，每一步只交给独立子代理一件结构化的小任务，并用自动校验、独立审阅和保真复核兜底。**先保证稳定与准确，再谈风格与措辞。**
 
-> 版本：0.2.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
+> 版本：0.3.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
 
 ## 工作流
 
@@ -24,10 +24,10 @@
 | `cases` | 学习给定范文的可迁移结构与风格；未给范文且允许联网时检索 1–3 篇公开范文并汇总成风格指南；无范文时退回内置体裁模板 | `caseScout` → 每篇一个 `caseAnalyst` |
 | `facts` | 从来源抽取候选事实并逐条独立核验；允许联网时补充研究事实。只有 `verified` 事实进入写作事实表 | 每来源 `factExtractor` → `factResearcher`（可选）→ 按来源分组 `factVerifier` |
 | `outline_draft` | 产出标题、中心主旨与段落单元：每段目标、要点、目标字数、引用事实编号、承接方式 | `outlineArchitect` |
-| `outline_review` / `outline_revise` | 结构与可读性两位审阅员独立审阅；不通过则由修订员按意见出新版并重审 | `outlineReviewerStructure`、`outlineReviewerReadability`、`outlineReviser` |
+| `outline_review` / `outline_revise` | 结构与可读性两位审阅员独立审阅；存在达到修订阈值（默认 blocking/major）的问题则由修订员按意见出新版并重审 | `outlineReviewerStructure`、`outlineReviewerReadability`、`outlineReviser` |
 | `awaiting_outline_approval` | 默认人工闸门：完整大纲交用户审阅；批准后才进入写作 | 用户（`pw_approve`） |
-| `writing` | 每段写作者只看到：全文主题与大纲、本段目标/要点/字数、上段结尾摘要、本段允许使用的已核验事实表、风格指南、术语表、用户要求与禁项、前次失败的具体问题；随后独立审阅，失败带反馈重试 | 每段 `writer` → `unitReviewer` |
-| `consistency` / `consistency_revise` | 事实、结构衔接、术语三路独立审阅全稿；有阻断/major 问题则由修订员只改相关段落并重审。修订阶段只原位改写现有段落，不增删、合并、拆分或重排段落；结构审阅意见也按这一契约给出段内改法，避免要求不可执行的增删段修改 | `consistencyReviewerFact/Structure/Terminology`、`consistencyReviser` |
+| `writing` | 每段写作者只看到：全文主题与大纲、本段目标/要点/字数、上段结尾摘要、本段允许使用的已核验事实表、风格指南、术语表、用户要求与禁项、前次失败的具体问题；随后独立审阅，达到修订阈值的问题会带反馈重试 | 每段 `writer` → `unitReviewer` |
+| `consistency` / `consistency_revise` | 事实、结构衔接、术语三路独立审阅全稿；有达到修订阈值的问题则由修订员只改相关段落并重审。修订阶段只原位改写现有段落，不增删、合并、拆分或重排段落；结构审阅意见也按这一契约给出段内改法，避免要求不可执行的增删段修改 | `consistencyReviewerFact/Structure/Terminology`、`consistencyReviser` |
 | `polish` | 只改风格措辞。逐段先过确定性保真比对，再由独立保真复核判断语义/极性/条件/确定性是否保持；不通过拒绝候选稿并重试，连续失败则保留润色前原文并记警告 | `polisher` → `fidelityGuard` |
 | `final_smooth` / `final_verify` | 收尾衔接子代理做整篇衔接微调，每个替换稿同样逐个过机械+独立保真复核；整批替换原子采纳——任何一处被拒绝，其余通过的替换也一并撤回并记录 `withheld`，避免只落半套联动修改（子代理失败则跳过并记警告）；最后逐段对照定稿基线校验并写出 `final.md`、`report.json`，其中 `finalSource` 按最终实际文本标注（收尾改动被采纳的段落记为 `polished`） | `finalSmoother`、`fidelityGuard` + 引擎 |
 
@@ -92,16 +92,19 @@
 | `hostRolePresets` | `true` | 加载时向宿主 `agentPresets` 注册并使用 23 个角色隔离预设；注册失败或预设挂载损坏立即抛 `HOST_PRESET_*` 并回滚，不启动未隔离子代理。仅旧宿主诊断可设 `false` |
 | `researchEnabled` | `true` | 允许联网补充事实研究与读取 URL 来源 |
 | `caseFetchEnabled` | `true` | 允许联网抓取/检索范文 |
-| `maxOutlineRounds` | `2` | 大纲最多修订次数（0–10） |
-| `maxUnitRepairs` | `2` | 单段写作最多修复次数（0–10；即最多尝试 1+该值 次） |
-| `maxConsistencyRounds` | `2` | 全文一致性最多修订次数（0–10） |
-| `maxPolishRetries` | `2` | 单段润色最多重试次数（0–10）；仍失败保留原文，不阻塞 |
+| `maxOutlineRounds` | `5` | 大纲最多修订次数（0–10） |
+| `maxUnitRepairs` | `3` | 单段写作最多修复次数（0–10；即最多尝试 1+该值 次） |
+| `maxConsistencyRounds` | `4` | 全文一致性最多修订次数（0–10） |
+| `maxPolishRetries` | `3` | 单段润色最多重试次数（0–10）；仍失败保留原文，不阻塞 |
+| `revisionThreshold` | `major` | 触发修订/拒稿的最低问题严重度：`blocking`（仅阻断级）、`major`（阻断级与 major 级）、`minor`（任何级别的问题）；非枚举值加载时报 `INVALID_CONFIG` |
 | `maxParallel` | `3` | 独立子代理并发上限（1–8） |
 | `maxSubagentRetries` | `1` | 单次角色调用在输出不合格/可重试错误后额外重试次数（0–5） |
 | `maxSourceChars` | `48000` | 单个本地来源最多读取字符数（1000–200000） |
 | `maxCaseChars` | `24000` | 单篇本地范文最多读取字符数（1000–100000） |
 | `maxSourceFiles` | `40` | 来源数量上限（1–200） |
 | `globalLibraryDir` | `~/.dsh/progressive-writing/library` | 全局资产库目录；必须是绝对路径或以 `~/` 开头 |
+
+`revisionThreshold` 的判定依据是审阅员列出的**具体问题及严重度**，而不是单独的 `verdict` 字段：`minor` 下即使是 `pass` 但附带了 `minor` 观察也会触发修订；`blocking` 下仅列 `major` 问题的 `revise` 不再触发修订。若审阅员给出非 `pass` 判定却未列出任何问题，引擎仍按未通过处理（fail closed），不会因阈值过滤而放行。机械字数检查属于硬约束，不受阈值放宽影响。
 
 联网研究、网页范文读取与本地/网页文本理解都发生在**子代理**内。本地材料读取由编排层在 `pw_start` 时完成，子代理只收到整理后的材料/事实上下文；联网角色使用带宿主网页抓取工具的联网预设，若网络不可用或无法读取，会按既定策略降级记警告或在无可用事实来源时阻塞，不会静默编造。
 
@@ -130,6 +133,8 @@
 ## 稳定性与准确性机制
 
 - **确定性编排**：阶段与预算由引擎代码控制，模型只负责各自的结构化角色任务；每次 `pw_advance` 是有界动作，结果落盘并原子写状态，失败保留现场。
+- **可配置修订阈值与预算**：插件配置 `revisionThreshold` 统一控制大纲审阅、段落审阅和全文一致性检查的修订触发线（`blocking` / `major` / `minor`）；默认 `major` 保持阻断与 major 问题必须修订，默认修订/重试预算为 5/3/4/3 轮（或次）。对低严重度建议可按需提高阈值减少往返，对写作质量要求更严时可降到 `minor`。
+- **诊断信息不截断落盘**：降级警告、审阅与保真复核的具体问题及建议、事实核验理由、写作者自报的未解决问题、润色拒绝原因、收尾失败信息以及阻塞原因在引擎组装、写入 `state.json` 与 `run.log`，以及 `report.json`、`facts.json`、`reviews/`、`polish-log.jsonl` 中不再二次截断；只有面向模型的单次工具返回中的问题预览、部分模型提示词与面向模型的反馈仍按设计缩写或设限，以控制上下文长度。
 - **结构化输出 + 自动校验**：子代理必须调用结构化输出；输出先过 JSON schema，再过语义校验（如事实编号合法性、段落编号有效性、非空、字数上限、修订必须与当前正文不同），不合格带具体反馈重试；重试耗尽进入 `blocked`。
 - **事实闸门**：只有 `verified` 事实进入大纲与写作上下文；每条事实附原文引文与位置。事实核验员与抽取员是不同独立调用，本地来源核验员能看到原文；联网来源须给出 `http(s)` 链接。未核验事实不会成为硬依据。
 - **独立审阅**：大纲双审阅、每段审阅、全文三路审阅彼此独立；审阅员只提供结构化判断，不能直接改稿；修订稿仍要重审。
@@ -145,7 +150,7 @@
 
 ## 限制与已知边界
 
-- 本版本目前为离线单元测试验证交付，**未进行真实 DSH 安装加载、真实子代理/联网/端到端成稿测试**；不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置会在缺少 `agentPresets` 时于加载阶段 fail loud（`HOST_PRESET_UNAVAILABLE`），在缺少宿主审批服务时于 `pw_approve` 返回 `APPROVAL_UNAVAILABLE`；诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
+- v0.2.0 已在真实 DSH 进程中安装加载，并通过真实子代理/模型/宿主审批跑通一次完整端到端成稿（大纲审批 → 逐段写作 → 一致性检查 → 润色 → 收尾 → 最终验收）。v0.3.0 的修订阈值、预算与警告持久化改动由离线回归测试验证，尚未重新运行真实模型端到端；不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置会在缺少 `agentPresets` 时于加载阶段 fail loud（`HOST_PRESET_UNAVAILABLE`），在缺少宿主审批服务时于 `pw_approve` 返回 `APPROVAL_UNAVAILABLE`；诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
 - 插件不抓取 PDF/DOCX，不自行实现网页抓取；联网效果取决于宿主子代理工具与外部站点。
 - 子代理默认沿用宿主派生的模型/工具配置，插件不强制模型档位；对 flash/小模型友好来自任务拆分、结构化约束与确定性门槛，而非更换模型。
 - 质量兜底能防止未核验事实、超范围结构与不保真润色进入成稿；文采提升仍是尽力而为，润色被拒绝时保留原文是预期行为而非失败。
@@ -158,7 +163,7 @@
 node --test test/*.test.js
 ```
 
-测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返与 CLI 退出码；不调用真实模型或网络。需要 Node.js 24+。
+测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、修订阈值与修订预算、警告完整落盘、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返与 CLI 退出码；不调用真实模型或网络。需要 Node.js 24+。
 
 目录结构：
 
