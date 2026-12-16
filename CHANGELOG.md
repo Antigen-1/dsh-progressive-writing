@@ -2,6 +2,31 @@
 
 本项目的显著变更记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0] - 2026-12-16
+
+### 新增
+
+- 双作用域资产库：`local`（工作区内）与 `global`（用户级）隔离保存可复用大纲模板与已分析范文案例，带草稿、显式注册、不可变版本历史与完整性哈希。
+- 5 个资产库模型工具：`pw_asset_write`、`pw_asset_register`、`pw_asset_update`、`pw_asset_list`、`pw_asset_pack`，以及离线 CLI `dsh-pw-assets`。
+- `pw_start` 支持 `outlineTemplates` 与 `caseLibrary` 引用，启动时解析并固化精确版本快照；库案例不进入事实来源。
+- 案例草稿省略 `analysis` 时由独立离线 `caseAnalyst` 子代理自动生成分析，带结构/语义校验与有限重试，失败不落盘。
+- 确定性 `.pwpack.tgz` 资产包：选择性打包已发布版本、完整离线校验与幂等/前缀兼容导入，冲突整体回滚。
+
+### 修复与加固
+
+- 按宿主 API 契约加固角色预设注册校验、子代理参数（`agentPreset`、`maxDepth`）与审批消费映射。
+- 增强状态与产物完整性校验，错误均以类型化工作流错误返回。
+- 独立复核后加固：陈旧锁回收改为串行化并在闸门内复核归属，避免并发回收互相删除新锁；只读活跃锁不再按年龄强制回收。
+- 资产包导入前验证目标库已有版本链的完整性与内容；工作区文件边界按真实路径校验，阻止经符号链接/junction 越界读写。
+- 转义模板与库案例指南中的提示标记；修复大纲修订提示重复开标签与 `--json` 解析错误输出格式。
+- 扩充资产工具、CLI 与复核回归测试；全部 77 项测试通过。
+
+### 已知限制
+
+- 仍未在真实 DSH 进程中安装加载或进行真实模型/联网端到端成稿验证。
+
+[0.2.0]: https://github.com/Antigen-1/dsh-progressive-writing/releases/tag/v0.2.0
+
 ## [0.1.0] - 2026-12-16
 
 首个版本：为 DeepSeek Harness 中的 flash / 小参数模型提供稳定优先、事实可核验、风格受控的渐进式写作工作流。

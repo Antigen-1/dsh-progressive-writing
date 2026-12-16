@@ -307,7 +307,7 @@ test('plugin apply eagerly registers presets, disposes them, and fails loud with
   assert.equal(live.size, 23)
   assert.equal(skills.length, 1)
   assert.equal(skills[0].name, 'progressive-writing')
-  assert.equal(tools.length, 4)
+  assert.equal(tools.length, 9)
   assert.equal(sections.length, 1)
   assert.equal(effects.length, 1)
   const disposer = effects[0]()

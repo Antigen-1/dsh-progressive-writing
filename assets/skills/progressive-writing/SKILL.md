@@ -42,8 +42,9 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 | `styleGuide` | 用户额外风格要求 |
 | `sources` | 事实来源：工作区内相对路径的文本文件或目录，或 http(s) 网页链接 |
 | `cases` | 范文：文本/网页文件或 http(s) 链接（仅用于学习可迁移的结构与风格，不当作主题事实） |
+| `outlineTemplates` | 可选：已注册大纲模板引用（最多 3 个），如 `["global:analysis-template@1"]`；只提供结构参考，不提供事实 |
+| `caseLibrary` | 可选：已注册范文案例引用（与 `cases` 合计最多 8 篇），直接复用库内离线分析，不重新联网抓取 |
 | `researchEnabled` / `caseFetchEnabled` | 逐项目覆盖联网研究 / 联网抓取范文开关（默认开启） |
-| `requireOutlineApproval` | 逐项目覆盖用户审批闸门（默认 true；除非用户明确表示无需审批，否则不要关闭） |
 
 说明：
 - 支持文本格式 md/markdown/txt/json/jsonl/csv/tsv/yaml/yml/xml/html/htm；**不支持 pdf/docx**，若用户只有这类材料，请如实说明并请其提供文本版。
@@ -78,6 +79,15 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 - `decision: "retry"` + 可选 `feedback`：仅在 `blocked` 时解除阻塞并回到可恢复阶段（重置对应受限预算）。
 
 默认配置下 `pw_approve` 还会调用宿主审批服务，把本次决定、反馈、当前阶段、大纲版本/哈希（`approve`/`revise`）或阻塞快照（`retry`）绑定后交给用户当场确认。只有宿主返回 `allowed-once` 才修改状态；你传给工具的 `decision` 只是发起确认，不能代替用户授权。若返回 `APPROVAL_REJECTED`、`APPROVAL_CANCELLED`、`APPROVAL_UNAVAILABLE`、`APPROVAL_FAILED` 或 `APPROVAL_STALE`，状态不变：如实告诉用户未批准/确认失效并等待指示，不要换参数反复重试，更不要绕过 `pw_approve` 手改状态。
+
+### 资产库工具（可选，模板与范文案例复用）
+
+- `pw_asset_list`：先只读查看 local/global 库现有资产、版本、完整性、草稿及 draftHash。不要凭空猜测资产 ID；引用歧义或不存在时先 list。
+- `pw_asset_write`：保存草稿（不发布）。参数 `scope`（local/global）、`kind`（template/case）、`id`、`content`，覆盖已有草稿时带 `expectedDraftHash`。模板 `content` 含 `name,genre,language,description,thesisGuide,units[{title,goal,keyPoints,weight?,transitionFromPrevious?}],avoid?,tags?`；案例 `content` 含 `title,genre,language,source,license?,tags?,text,analysis?`。案例省略 `analysis` 时工具会调用独立离线子代理分析（不联网），结果校验通过后才写入草稿；成功返回 `draftHash`。**不要手工编辑库文件。**
+- `pw_asset_register`：带匹配的 `expectedDraftHash` 把草稿首次发布为 v1；成功后草稿被消耗。不要未经用户要求自动发布或升级资产。
+- `pw_asset_update`：先 `pw_asset_write` 写出下一版草稿，再带 `expectedVersion`（当前最新版本号）、`changeNote` 与 `expectedDraftHash` 发布为不可变新版本。
+- `pw_asset_pack`：`action:"pack"` 带 `scope`（可选 `ids`、`name`、`version`、`out`）打包已发布版本；`action:"verify"` 带 `file` 只读校验；`action:"import"` 带目标 `scope` 与 `file` 导入。`file`/`out` 必须是工作区内相对路径；资产包永远不含草稿。
+- 资产引用在 `pw_start` 时解析并固化快照；升级资产不会改变已启动项目。若用户要“把这次的大纲存成模板/把这篇范文入库”，先与用户确认 scope、id 与内容，再按写草稿 →（用户确认后）注册/更新流程调用工具。
 
 ## 标准操作流程
 
@@ -144,3 +154,16 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 | `APPROVAL_REJECTED` / `APPROVAL_CANCELLED` / `APPROVAL_UNAVAILABLE` / `APPROVAL_FAILED` / `APPROVAL_STALE` | 宿主人工确认未通过、被取消、宿主审批服务不可用/异常，或确认期间现场已变化：状态未改；向用户说明并等待其决定，不要自行重试或绕过审批 |
 | `INTEGRITY_FAILED` | 状态文件或项目产物被工具之外的改动修改/删除，或项目目录出现未登记文件：立即停止并报告 `details` 中的不一致项，不要手工改回或删除证据来“修复”；是否从备份恢复由用户决定 |
 | `HOST_PRESET_UNAVAILABLE` / `HOST_PRESET_BROKEN` / `HOST_PRESET_FAILED` / `ROLE_NOT_ALLOWED` | 宿主角色隔离预设服务缺失、挂载未激活、注册失败，或请求了越权联网角色：这是插件加载/宿主兼容问题，如实报告错误，不要关闭隔离配置强行写作 |
+
+## 资产库错误码速查
+
+| 错误码 | 含义与处理 |
+|---|---|
+| `ASSET_INVALID_INPUT` | 资产作用域/类别/内容不合法，或引用/路径/参数格式错误：按 `errors` 修正，不要绕过校验 |
+| `ASSET_DRAFT_CONFLICT` / `ASSET_DRAFT_NOT_FOUND` | 草稿哈希不匹配/草稿已不存在（可能已发布）：先 `pw_asset_list` 查看最新 draftHash 或重新写草稿 |
+| `ASSET_VERSION_CONFLICT` | `expectedVersion` 不是当前最新版本：重新 list，确认用户意图后再更新，不要盲目覆盖 |
+| `ASSET_INTEGRITY_FAILED` / `ASSET_ANALYSIS_FAILED` | 库/草稿/已发布文件/注册表校验失败，或自动案例分析重试耗尽：如实报告，不手改库文件；分析失败未写入任何草稿 |
+| `ASSET_NOT_FOUND` / `ASSET_AMBIGUOUS` | 资产未注册、类别不符，或同一 id 同时存在于 local 与 global：先 `pw_asset_list`，需要时显式写 `local:id` 或 `global:id` |
+| `ASSET_ALREADY_REGISTERED` | 该资产已注册：首次收录用 register，后续修改走 write（新版本草稿）→ update |
+| `ASSET_IO_ERROR` | 资产库读写/锁定失败（如正被占用、路径不可写）：稍后重试并如实报告，不要手改库文件 |
+| `PACK_NOT_FOUND` / `PACK_INVALID` / `PACK_INTEGRITY_FAILED` / `PACK_CONFLICT` | 资产包不存在、结构/路径/哈希校验失败，或与目标库版本链/未登记文件冲突：整包未导入或被拒绝，向用户说明并保留原文件，不要手改包 |

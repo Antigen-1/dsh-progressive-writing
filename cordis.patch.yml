@@ -21,3 +21,4 @@
         maxConsistencyRounds: 2
         maxPolishRetries: 2
         maxParallel: 3
+        maxSubagentRetries: 1

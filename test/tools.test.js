@@ -26,14 +26,16 @@ test('registerTools registers pw_start, pw_advance, pw_status, pw_approve with e
     get: (name) => (name === 'workingDirectory' ? { ensure: async () => cwd } : undefined),
   }
   const count = await registerTools(ctx, { config: normalizeConfig({}), adapter: fake })
-  assert.equal(count, 4)
-  assert.deepEqual(registered.map((t) => t.name), ['pw_start', 'pw_advance', 'pw_status', 'pw_approve'])
+  assert.equal(count, 9)
+  assert.deepEqual(registered.map((t) => t.name), ['pw_start', 'pw_advance', 'pw_status', 'pw_approve', 'pw_asset_write', 'pw_asset_register', 'pw_asset_update', 'pw_asset_list', 'pw_asset_pack'])
   const byName = Object.fromEntries(registered.map((t) => [t.name, t]))
   assert.deepEqual(byName.pw_start.parameters.topic.required, true)
   assert.deepEqual(byName.pw_start.parameters.genre.required, true)
   assert.equal(byName.pw_start.parameters.targetWords.type, 'number')
   assert.equal(byName.pw_start.parameters.researchEnabled.type, 'boolean')
   assert.equal(byName.pw_start.parameters.sources.type, 'array')
+  assert.equal(byName.pw_start.parameters.outlineTemplates.type, 'array')
+  assert.equal(byName.pw_start.parameters.caseLibrary.type, 'array')
   assert.deepEqual(byName.pw_approve.parameters.decision.enum, ['approve', 'revise', 'retry'])
   assert.equal(byName.pw_approve.parameters.decision.required, true)
   for (const t of registered) {
@@ -191,7 +193,7 @@ test('INTERNAL_ERROR wrapping and WORKDIR_UNAVAILABLE when host has no working d
   const r = await t.pw_start.execute(START_ARGS, exec())
   assert.equal(r.ok, false)
   assert.equal(r.code, 'WORKDIR_UNAVAILABLE')
-  assert.equal(registered.length, 4)
+  assert.equal(registered.length, 9)
 
   // INTERNAL_ERROR for non-WorkflowError exceptions.
   const registered2 = []

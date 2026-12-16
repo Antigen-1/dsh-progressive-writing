@@ -1,7 +1,7 @@
 {
   "name": "dsh-progressive-writing",
-  "version": "0.1.0",
-  "description": "Stable, fact-safe progressive writing workflow for small-parameter and flash models in DeepSeek Harness: deterministic stage pipeline driven by fresh structured-output subagents (case study, fact verification, outline review, paragraph writing, consistency and fidelity-gated polish).",
+  "version": "0.2.0",
+  "description": "Stable, fact-safe progressive writing workflow for small-parameter and flash models in DeepSeek Harness: deterministic stage pipeline driven by fresh structured-output subagents, plus a dual-scope global/local library of reusable outline templates and analyzed writing cases with deterministic asset packs.",
   "homepage": "https://github.com/Antigen-1/dsh-progressive-writing#readme",
   "bugs": {
     "url": "https://github.com/Antigen-1/dsh-progressive-writing/issues"
@@ -20,6 +20,9 @@
   ],
   "type": "module",
   "main": "lib/index.js",
+  "bin": {
+    "dsh-pw-assets": "bin/dsh-pw-assets.js"
+  },
   "exports": {
     ".": "./lib/index.js",
     "./package.json": "./package.json"
@@ -31,6 +34,7 @@
   },
   "files": [
     "lib",
+    "bin",
     "assets",
     "cordis.patch.yml",
     "README.md",

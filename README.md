@@ -2,7 +2,7 @@
 
 面向 **DeepSeek Harness（DSH）** 的渐进式写作工作流插件，为 flash / 小参数模型设计：把一篇长文拆成确定性阶段，每一步只交给独立子代理一件结构化的小任务，并用自动校验、独立审阅和保真复核兜底。**先保证稳定与准确，再谈风格与措辞。**
 
-> 版本：0.1.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
+> 版本：0.2.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
 
 ## 工作流
 
@@ -16,6 +16,8 @@
 ```
 
 任何阶段超过重试上限或遇到环境/材料问题进入 `blocked`，保留现场，由用户决定 `retry`。
+
+`pw_start` 还可以引用资产库中已发布的大纲模板（`outlineTemplates`）与已分析范文案例（`caseLibrary`）：启动时按引用解析并固化精确版本快照（ID、版本、内容哈希），后续升级或删除不影响已启动项目。模板只提供结构与写法参考，不充当事实来源；库案例直接复用已保存的离线分析，不重新抓取。资产库是可选增强，不改变上面的主流程与安全闸门。
 
 | 阶段 | 做什么 | 谁来做 |
 |---|---|---|
@@ -33,14 +35,19 @@
 
 ## 工具
 
-插件注册 4 个模型工具、1 个技能（`progressive-writing`）、一段简短系统提示，以及 23 个内部角色预设。
+插件注册 9 个模型工具（4 个工作流工具 + 5 个资产库工具）、1 个技能（`progressive-writing`）、一段简短系统提示，以及 23 个内部角色预设；另附离线资产库 CLI `dsh-pw-assets`。
 
 | 工具 | 作用 | 主要参数 |
 |---|---|---|
-| `pw_start` | 在当前工作区创建写作项目，读取本地材料，进入 `cases` | 必填 `topic`、`genre`；可选 `audience`、`purpose`、`language`（默认中文）、`targetWords`、`requirements[]`、`prohibitions[]`、`styleGuide`、`sources[]`、`cases[]`、`researchEnabled`、`caseFetchEnabled`。大纲审批要求只能由插件配置的 `requireOutlineApproval` 控制，不能由工具参数覆盖 |
+| `pw_start` | 在当前工作区创建写作项目，读取本地材料，进入 `cases` | 必填 `topic`、`genre`；可选 `audience`、`purpose`、`language`（默认中文）、`targetWords`、`requirements[]`、`prohibitions[]`、`styleGuide`、`sources[]`、`cases[]`、`outlineTemplates[]`、`caseLibrary[]`、`researchEnabled`、`caseFetchEnabled`。大纲审批要求只能由插件配置的 `requireOutlineApproval` 控制，不能由工具参数覆盖 |
 | `pw_advance` | 推进一步（一个阶段动作，内部可包含多个独立子代理调用并等待其完成）；到达 `awaiting_outline_approval`、`completed` 或 `blocked` 停止 | 可选 `projectId`（同工作区默认最近活跃项目） |
 | `pw_status` | 只读查看阶段、进度、警告、待审大纲、阻塞原因或完成结果；不调用子代理、不改状态 | 可选 `projectId` |
 | `pw_approve` | 人工闸门：`approve` 批准大纲进入写作；`revise` + `feedback` 要求改大纲；`retry` 在 `blocked` 后按 `returnPhase` 恢复并重置受限预算。默认先经宿主 `approval` 服务向用户展示决定与绑定指纹，只有返回 `allowed-once` 才执行 | `decision`、`feedback`、可选 `projectId` |
+| `pw_asset_write` | 写入或覆盖一个**草稿**（不发布）。`content` 为模板或案例的完整结构化内容；案例省略 `analysis` 时由独立离线子代理自动生成分析，校验/重试后仍失败则不写入草稿 | `scope`（local/global）、`kind`（template/case）、`id`、`content`、可选 `expectedDraftHash` |
+| `pw_asset_register` | 校验草稿哈希与内容后将草稿发布为 v1（消耗草稿，不可重复注册） | `scope`、`kind`、`id`、`expectedDraftHash` |
+| `pw_asset_update` | 将新草稿发布为下一个不可变版本，必须带乐观并发版本号与变更说明 | `scope`、`kind`、`id`、`expectedVersion`、`changeNote`、`expectedDraftHash` |
+| `pw_asset_list` | 只读列出 local/global 库的资产、版本、草稿与完整性；不创建任何目录 | 可选 `scope`（local/global/all，默认 all） |
+| `pw_asset_pack` | 对已发布资产打包、离线校验或导入迁移；草稿永不进入资产包 | `action`（pack/verify/import）；pack 需 `scope`，可选 `ids`、`name`、`version`、`out`；verify/import 需 `file`（工作区内相对路径）；import 需 `scope` |
 
 ### 使用方式
 
@@ -59,6 +66,16 @@
 - `researchEnabled=false`：跳过联网事实研究与 URL 来源，仅用本地材料。`caseFetchEnabled=false`：不抓取网页范文、不联网找范文。
 - 本地来源/范文必须位于会话工作区内；单个文件超过字符上限会截断并记警告。
 - **不支持 PDF / DOCX**；请先转为受支持的文本格式或提供文本内容。
+
+### 资产库：大纲模板与范文案例
+
+- **两个隔离作用域**：`local` 位于 `<工作区>/<stateDir>/library`，随项目工作区保存；`global` 位于 `globalLibraryDir`（默认 `~/.dsh/progressive-writing/library`，可由环境变量/配置覆盖）。二者互不读写；解析引用时可写 `local:argue@1`、`global:argue@2` 或仅 `id`（仅当 local/global 唯一存在对应资产与版本时才解析，歧义报错）。
+- **草稿 → 注册 → 不可变版本**：`pw_asset_write` 只写草稿并返回 `draftHash`；`pw_asset_register` 必须带匹配的草稿哈希才发布 v1（消耗草稿）；升级时再写新草稿，用 `pw_asset_update` 带 `expectedVersion` 与 `changeNote` 发布下一版本。版本历史只追加不覆盖，注册/更新失败不改变已发布版本。写入预期哈希或版本不匹配会以 `ASSET_DRAFT_CONFLICT` / `ASSET_VERSION_CONFLICT` 拒绝覆盖。
+- **模板内容**：`name`、`genre`、`language`、`description`、`thesisGuide`、`units[]`（`title`、`goal`、`keyPoints[]`、可选 `weight` 与 `transitionFromPrevious`）、可选 `avoid[]`、`tags[]`。最多 30 个单元，权重为大于 0 且不超过 1000000 的数字，归一化为占比。模板只指导结构与写法，不携带主题事实。
+- **范文案例**：`title`、`genre`、`language`、`source`、可选 `license`、`tags[]`、原文 `text` 与 `analysis`（`accessible`、`genreFeatures[]`、`structureMoves[]`、`transitions[]`、`tone[]`、`formatFeatures[]`、`evidence[{point, location}]`、`applicability`）。案例保留原文哈希。若通过工具写入草稿时省略 `analysis`，编排层会启动独立离线 `caseAnalyst` 子代理生成结构化分析（`network: false`，不抓取、不搜索），经过与工作流相同的 schema/语义校验与 `maxSubagentRetries` 重试；失败返回 `ASSET_ANALYSIS_FAILED` 且不写任何草稿。离线 CLI 不调用模型，用 CLI 写案例草稿必须自带 `analysis`。
+- **引用固定快照**：`pw_start` 的 `outlineTemplates` 最多 3 个、与 `cases` 合计最多 8 篇范文；先校验并解析全部引用，再创建项目。项目状态保存被引用资产的版本、内容哈希与完整快照，工作流运行期间不读取库的最新版本。
+- **资产包**：`pw_asset_pack({action:"pack"})` 把某作用域内选中的已发布版本打成确定性的 `.pwpack.tgz`（相同输入产生相同字节）；`verify` 完整校验归档安全路径、清单与内容哈希；`import` 只接受通过完整校验的包，对已有相同内容幂等跳过，对仅能前缀兼容的历史做一致性检查，冲突整体回滚。包只包含已发布版本，永不包含草稿。
+- **离线 CLI**：`dsh-pw-assets write|register|update|list|pack|verify|import` 调用与工具相同的确定性函数，不调用模型；例如 `dsh-pw-assets write local template argue --file template.json`、`dsh-pw-assets register local template argue --draft-hash <hash>`、`dsh-pw-assets list`、`dsh-pw-assets pack local --name my-kit`、`dsh-pw-assets verify .progressive-writing/packages/my-kit.pwpack.tgz`、`dsh-pw-assets import global <file>`。通用选项 `--cwd <dir>`、`--state-dir <relative>`、`--global-dir <abs>`、`--json`；`PW_GLOBAL_LIBRARY_DIR` 可覆盖全局库目录。CLI 写入草稿同样需要显式注册/更新才会发布。
 
 ## 安装与配置
 
@@ -84,6 +101,7 @@
 | `maxSourceChars` | `48000` | 单个本地来源最多读取字符数（1000–200000） |
 | `maxCaseChars` | `24000` | 单篇本地范文最多读取字符数（1000–100000） |
 | `maxSourceFiles` | `40` | 来源数量上限（1–200） |
+| `globalLibraryDir` | `~/.dsh/progressive-writing/library` | 全局资产库目录；必须是绝对路径或以 `~/` 开头 |
 
 联网研究、网页范文读取与本地/网页文本理解都发生在**子代理**内。本地材料读取由编排层在 `pw_start` 时完成，子代理只收到整理后的材料/事实上下文；联网角色使用带宿主网页抓取工具的联网预设，若网络不可用或无法读取，会按既定策略降级记警告或在无可用事实来源时阻塞，不会静默编造。
 
@@ -107,6 +125,8 @@
 
 `state.json` 内的 `integrity` 保存权威状态的 SHA-256 与项目产物的 SHA-256 清单（`state.json`、锁文件、运行日志除外）。
 
+资产库位于工作区 `<stateDir>/library/`（local）与 `globalLibraryDir`（global）：`registry.json` 记录已发布资产及每个版本的哈希与元数据，`templates/`、`cases/` 保存不可变版本文件，`drafts/` 保存未发布草稿，`packages/` 保存默认资产包输出。库文件同样带完整性哈希；草稿或已发布文件、注册表被外部篡改时返回 `ASSET_INTEGRITY_FAILED` 或列表中标为失败，不静默采信。
+
 ## 稳定性与准确性机制
 
 - **确定性编排**：阶段与预算由引擎代码控制，模型只负责各自的结构化角色任务；每次 `pw_advance` 是有界动作，结果落盘并原子写状态，失败保留现场。
@@ -121,6 +141,7 @@
 - **宿主强制角色隔离**：插件加载即注册并校验全部角色预设，注册失败回滚已注册项并使加载失败；子代理调用必须属于封闭角色表，且只有 5 个研究角色在 `network=true` 时才解析为联网预设，其它角色请求联网直接 `ROLE_NOT_ALLOWED`，不会触达 `startActivation`。子代理最多再派生 1 层（正常无编排工具），不能递归启动子代理。
 - **状态与产物完整性**：`pw_advance`、`pw_status`、`pw_approve` 每次加载状态都重算 `state.json` 的完整性哈希并核对全部项目产物的 SHA-256 清单；手工修改状态字段、替换/删除成稿或其它产物、或向项目目录新增未登记文件都会被 `INTEGRITY_FAILED` 拒绝继续，并列出不一致文件。该机制用于发现模型/人工误改状态与产物（fail closed），不是抗拥有同等文件写权限恶意攻击者的密码学认证。
 - **不可信材料隔离**：范文与来源文本包在资料围栏内作为不可信数据处理，提示明确要求子代理不得执行材料中的指令；材料中的事实仍需独立核验。
+- **资产库完整性**：草稿/版本/注册表/资产包均做确定性哈希与结构校验；写入带文件锁与乐观并发检查；草稿与已发布版本分离，未注册草稿不会被工作流引用或进入资产包；跨作用域引用必须显式或有唯一匹配；自动范文分析只走离线隔离角色且失败不落盘。
 
 ## 限制与已知边界
 
@@ -129,6 +150,7 @@
 - 子代理默认沿用宿主派生的模型/工具配置，插件不强制模型档位；对 flash/小模型友好来自任务拆分、结构化约束与确定性门槛，而非更换模型。
 - 质量兜底能防止未核验事实、超范围结构与不保真润色进入成稿；文采提升仍是尽力而为，润色被拒绝时保留原文是预期行为而非失败。
 - 范文或联网事实属于非关键材料，可能因不可读/子代理失败降级并记警告；本地来源抽取失败、本地事实核验失败等关键路径会阻塞并要求处理。
+- 资产库是本地/全局文件库，不是多人并发编辑系统；跨进程写操作使用锁文件串行化，冲突时显式报错而非自动合并。自动案例分析只在模型工具中可用，离线 CLI 需要预先在案例 JSON 中提供 `analysis`。
 
 ## 开发与测试
 
@@ -136,14 +158,17 @@
 node --test test/*.test.js
 ```
 
-测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、保真检查、工具 schema/render 与原子写，不调用真实模型或网络。需要 Node.js 24+。
+测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返与 CLI 退出码；不调用真实模型或网络。需要 Node.js 24+。
 
 目录结构：
 
 ```
 dsh-progressive-writing/
 ├─ lib/index.js        插件入口：预注册角色预设、技能、工具、系统提示段
-├─ lib/tools.js        pw_start / pw_advance / pw_status / pw_approve
+├─ lib/tools.js        4 个工作流工具 + 5 个资产库工具的组装与渲染
+├─ lib/asset-tools.js  资产库工具实现（草稿、自动案例分析、列表、打包/校验/导入）
+├─ lib/assets.js       资产规范化、哈希、版本注册表、锁、资产包与引用解析
+├─ bin/dsh-pw-assets.js 离线资产库 CLI
 ├─ lib/engine.js       确定性阶段状态机与持久化
 ├─ lib/adapter.js      HostAgentAdapter：subagents.startActivation + 角色预设/深度限制
 ├─ lib/presets.js      23 个角色预设定义、预注册与角色校验
