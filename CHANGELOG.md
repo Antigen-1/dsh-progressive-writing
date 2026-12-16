@@ -2,6 +2,23 @@
 
 本项目的显著变更记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0] - 2026-12-16
+
+### 新增
+
+- 资产库第三类资产"微调示例"（`kind: "micro"`）：记录小段落的修改前原文 `before`、修改后 `after`、改动理由 `reason`，以及可选适用说明 `applicability`、来源/许可与标签；`stages` 声明适用阶段（`writing` 逐段写作、`polish` 逐段保真润色、`smooth` 全文收尾衔接，默认 `["polish"]`，可选 1–3 项且不能重复）。`before`/`after` 必填且规范化后必须不同：比较前做 Unicode NFC 组合规范化，把连续空白（空格、制表符、换行、全角空格等）折叠为单个空格并去首尾空白，存储仍保留作者填写的内部空白；示例是改写表达而非改写事实，不走 `caseAnalyst` 自动分析。
+- 复用现有资产库全套生命周期：`pw_asset_write` / `register` / `update` / `list` / `pack` 与离线 `dsh-pw-assets` CLI 均支持 `micro`；草稿校验、显式注册、不可变版本、哈希完整性、双作用域隔离、`.pwpack.tgz` 打包/校验/导入与旧版库兼容自动沿用，目录为 `<library>/micro-examples/`。
+- `pw_start.microExamples`（最多 4 个引用）：启动时解析并固化精确版本与全文快照，运行时升级资产不影响已启动项目；`report.json` 的 `assetsUsed.microExamples` 记录实际使用的引用、版本、哈希与阶段。
+- 分阶段受控注入：仅 `writer`（`writing`）、`polisher`（`polish`）与 `finalSmoother`（`smooth`）收到当前阶段匹配的微调示例；审阅、一致性检查、保真复核、事实抽取与核验等角色从不看到。示例文本做提示标记转义，提示词明确只借鉴修改手法、不得复制内容或强加改动，优先级低于用户要求/禁令、风格指南、已核验事实与保真红线。
+
+### 文档与验证
+
+- README、技能操作手册与插件描述更新两类资产为三类资产，补充微调示例字段、生命周期、阶段注入与工具参数说明。
+- 新增 `test/v040.test.js` 8 项回归：规范化与严格阶段校验、草稿/注册/不可变更新/列表/打包/导入、无 `micro` 桶的旧注册表兼容、提示词转义与阶段过滤、引擎中仅表达阶段收到冻结版本、未引用不注入、资产工具与 CLI 全流程；全量 98 项测试通过。
+- v0.4.0 仅完成离线回归测试，未重新运行真实模型端到端。
+
+[0.4.0]: https://github.com/Antigen-1/dsh-progressive-writing/releases/tag/v0.4.0
+
 ## [0.3.0] - 2026-12-16
 
 ### 新增

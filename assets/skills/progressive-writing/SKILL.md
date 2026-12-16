@@ -44,6 +44,7 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 | `cases` | 范文：文本/网页文件或 http(s) 链接（仅用于学习可迁移的结构与风格，不当作主题事实） |
 | `outlineTemplates` | 可选：已注册大纲模板引用（最多 3 个），如 `["global:analysis-template@1"]`；只提供结构参考，不提供事实 |
 | `caseLibrary` | 可选：已注册范文案例引用（与 `cases` 合计最多 8 篇），直接复用库内离线分析，不重新联网抓取 |
+| `microExamples` | 可选：已注册微调示例引用（最多 4 个），如 `["local:tighten-transition@1"]`；按示例的适用阶段仅注入写作、逐段润色或收尾衔接提示词，只借鉴修改手法，不提供事实、不进入审阅/核验角色 |
 | `researchEnabled` / `caseFetchEnabled` | 逐项目覆盖联网研究 / 联网抓取范文开关（默认开启） |
 
 说明：
@@ -80,14 +81,16 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 
 默认配置下 `pw_approve` 还会调用宿主审批服务，把本次决定、反馈、当前阶段、大纲版本/哈希（`approve`/`revise`）或阻塞快照（`retry`）绑定后交给用户当场确认。只有宿主返回 `allowed-once` 才修改状态；你传给工具的 `decision` 只是发起确认，不能代替用户授权。若返回 `APPROVAL_REJECTED`、`APPROVAL_CANCELLED`、`APPROVAL_UNAVAILABLE`、`APPROVAL_FAILED` 或 `APPROVAL_STALE`，状态不变：如实告诉用户未批准/确认失效并等待指示，不要换参数反复重试，更不要绕过 `pw_approve` 手改状态。
 
-### 资产库工具（可选，模板与范文案例复用）
+### 资产库工具（可选，模板、范文案例与微调示例复用）
 
 - `pw_asset_list`：先只读查看 local/global 库现有资产、版本、完整性、草稿及 draftHash。不要凭空猜测资产 ID；引用歧义或不存在时先 list。
-- `pw_asset_write`：保存草稿（不发布）。参数 `scope`（local/global）、`kind`（template/case）、`id`、`content`，覆盖已有草稿时带 `expectedDraftHash`。模板 `content` 含 `name,genre,language,description,thesisGuide,units[{title,goal,keyPoints,weight?,transitionFromPrevious?}],avoid?,tags?`；案例 `content` 含 `title,genre,language,source,license?,tags?,text,analysis?`。案例省略 `analysis` 时工具会调用独立离线子代理分析（不联网），结果校验通过后才写入草稿；成功返回 `draftHash`。**不要手工编辑库文件。**
+- `pw_asset_write`：保存草稿（不发布）。参数 `scope`（local/global）、`kind`（template/case/micro）、`id`、`content`，覆盖已有草稿时带 `expectedDraftHash`。模板 `content` 含 `name,genre,language,description,thesisGuide,units[{title,goal,keyPoints,weight?,transitionFromPrevious?}],avoid?,tags?`；案例 `content` 含 `title,genre,language,source,license?,tags?,text,analysis?`。案例省略 `analysis` 时工具会调用独立离线子代理分析（不联网），结果校验通过后才写入草稿；成功返回 `draftHash`。**不要手工编辑库文件。**
+- 微调示例 `kind=micro` 用于沉淀“小段落怎样改得更好”的样本，`content` 含 `title,genre,language,stages?,before,after,reason,applicability?,source?,license?,tags?`。`before`/`after` 是修改前/后的文本（必填；比较时忽略首尾/连续空白差异与 Unicode 组合形式，仅这些差异视为相同并拒绝，存储仍保留原文），`reason` 说明改动理由；`stages` 从 `writing`（逐段写作）、`polish`（逐段保真润色）、`smooth`（全文收尾衔接）中选 1–3 个且不能重复，默认 `["polish"]`。它有草稿 → 注册 → 不可变版本 → 资产包的全套生命周期，注册/更新/打包方式与模板、案例相同。
 - `pw_asset_register`：带匹配的 `expectedDraftHash` 把草稿首次发布为 v1；成功后草稿被消耗。不要未经用户要求自动发布或升级资产。
 - `pw_asset_update`：先 `pw_asset_write` 写出下一版草稿，再带 `expectedVersion`（当前最新版本号）、`changeNote` 与 `expectedDraftHash` 发布为不可变新版本。
 - `pw_asset_pack`：`action:"pack"` 带 `scope`（可选 `ids`、`name`、`version`、`out`）打包已发布版本；`action:"verify"` 带 `file` 只读校验；`action:"import"` 带目标 `scope` 与 `file` 导入。`file`/`out` 必须是工作区内相对路径；资产包永远不含草稿。
-- 资产引用在 `pw_start` 时解析并固化快照；升级资产不会改变已启动项目。若用户要“把这次的大纲存成模板/把这篇范文入库”，先与用户确认 scope、id 与内容，再按写草稿 →（用户确认后）注册/更新流程调用工具。
+- 资产引用在 `pw_start` 时解析并固化快照（含微调示例全文）；升级资产不会改变已启动项目。若用户要“把这次的大纲存成模板/把这篇范文入库/把这个段落修改例子存成微调示例”，先与用户确认 scope、id 与内容，再按写草稿 →（用户确认后）注册/更新流程调用工具。
+- 微调示例只注入被引用且 `stages` 含当前阶段的表达改写提示词，并明确要求：只借鉴与当前段落体裁、语言、任务匹配的修改手法；不得复制示例内容或强加改动；示例不是事实来源，不得覆盖用户要求/禁令、风格指南、已核验事实与保真红线。审阅、一致性检查与保真复核提示词不会收到微调示例，它们不能放宽事实与保真标准。
 
 ## 标准操作流程
 

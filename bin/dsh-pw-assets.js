@@ -7,7 +7,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import {
-  defaultGlobalLibraryDir, resolveGlobalLibraryDir, libraryRoot, writeAssetDraft,
+  ASSET_KINDS, defaultGlobalLibraryDir, resolveGlobalLibraryDir, libraryRoot, writeAssetDraft,
   registerAssetDraft, updateAssetFromDraft, listAllLibraries, writePackFile,
   verifyPackFile, importPackFile,
 } from '../lib/assets.js'
@@ -17,13 +17,13 @@ import { renderAssetResult } from '../lib/asset-tools.js'
 const USAGE = `dsh-pw-assets — progressive-writing 资产库离线 CLI（不调用模型，不自动发布草稿）
 
 用法：
-  dsh-pw-assets write <local|global> <template|case> <id> --file <json>
-      [--expected-draft-hash <hash>]       只写草稿；案例 JSON 必须自带 analysis
-  dsh-pw-assets register <local|global> <template|case> <id> --draft-hash <hash>
-  dsh-pw-assets update <local|global> <template|case> <id> --expected-version <N>
+  dsh-pw-assets write <local|global> <template|case|micro> <id> --file <json>
+      [--expected-draft-hash <hash>]       只写草稿；案例 JSON 必须自带 analysis；micro 为微调示例 JSON
+  dsh-pw-assets register <local|global> <template|case|micro> <id> --draft-hash <hash>
+  dsh-pw-assets update <local|global> <template|case|micro> <id> --expected-version <N>
       --change-note <text> --draft-hash <hash>
   dsh-pw-assets list [local|global|all] [--json]    只读；默认 all
-  dsh-pw-assets pack <local|global> [--ids kind:id,case:id] [--name assets]
+  dsh-pw-assets pack <local|global> [--ids kind:id,case:id,micro:id] [--name assets]
       [--version 1.0.0] [--out <file.pwpack.tgz>]
   dsh-pw-assets verify <file.pwpack.tgz> [--json]   只读完整校验
   dsh-pw-assets import <local|global> <file.pwpack.tgz>
@@ -100,7 +100,7 @@ export async function runCli(argv, { cwd = process.cwd(), env = process.env, std
     const base = { cwd: runtime.cwd, stateDir: config.stateDir, config }
     const positionals = (n, usage) => { if (rest.length !== n) throw fail(`参数数量不正确，应为：${usage}`, 2) }
     const scopeArg = (value) => { if (!['local', 'global'].includes(value)) throw fail('scope 必须是 local 或 global', 2); return value }
-    const kindArg = (value) => { if (!['template', 'case'].includes(value)) throw fail('kind 必须是 template 或 case', 2); return value }
+    const kindArg = (value) => { if (!ASSET_KINDS.includes(value)) throw fail(`kind 必须是 ${ASSET_KINDS.join('、')} 之一`, 2); return value }
     const fileArg = (value, label = '--file') => { if (typeof value !== 'string' || !value.trim()) throw fail(`${label} 必填`, 2); return path.resolve(runtime.cwd, value) }
 
     if (command === 'write') {

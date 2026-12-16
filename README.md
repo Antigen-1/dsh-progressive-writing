@@ -2,7 +2,7 @@
 
 面向 **DeepSeek Harness（DSH）** 的渐进式写作工作流插件，为 flash / 小参数模型设计：把一篇长文拆成确定性阶段，每一步只交给独立子代理一件结构化的小任务，并用自动校验、独立审阅和保真复核兜底。**先保证稳定与准确，再谈风格与措辞。**
 
-> 版本：0.3.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
+> 版本：0.4.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
 
 ## 工作流
 
@@ -17,7 +17,7 @@
 
 任何阶段超过重试上限或遇到环境/材料问题进入 `blocked`，保留现场，由用户决定 `retry`。
 
-`pw_start` 还可以引用资产库中已发布的大纲模板（`outlineTemplates`）与已分析范文案例（`caseLibrary`）：启动时按引用解析并固化精确版本快照（ID、版本、内容哈希），后续升级或删除不影响已启动项目。模板只提供结构与写法参考，不充当事实来源；库案例直接复用已保存的离线分析，不重新抓取。资产库是可选增强，不改变上面的主流程与安全闸门。
+`pw_start` 还可以引用资产库中已发布的大纲模板（`outlineTemplates`）、已分析范文案例（`caseLibrary`）与微调示例（`microExamples`）：启动时按引用解析并固化精确版本快照（ID、版本、内容哈希、全文），后续升级或删除不影响已启动项目。模板只提供结构与写法参考，不充当事实来源；库案例直接复用已保存的离线分析，不重新抓取；微调示例只按适用阶段注入逐段写作、逐段润色或收尾衔接提示词，作为“小段落怎样改得更好”的表达手法参考，不进入审阅/事实核验角色，也不充当事实来源。资产库是可选增强，不改变上面的主流程与安全闸门。
 
 | 阶段 | 做什么 | 谁来做 |
 |---|---|---|
@@ -26,10 +26,10 @@
 | `outline_draft` | 产出标题、中心主旨与段落单元：每段目标、要点、目标字数、引用事实编号、承接方式 | `outlineArchitect` |
 | `outline_review` / `outline_revise` | 结构与可读性两位审阅员独立审阅；存在达到修订阈值（默认 blocking/major）的问题则由修订员按意见出新版并重审 | `outlineReviewerStructure`、`outlineReviewerReadability`、`outlineReviser` |
 | `awaiting_outline_approval` | 默认人工闸门：完整大纲交用户审阅；批准后才进入写作 | 用户（`pw_approve`） |
-| `writing` | 每段写作者只看到：全文主题与大纲、本段目标/要点/字数、上段结尾摘要、本段允许使用的已核验事实表、风格指南、术语表、用户要求与禁项、前次失败的具体问题；随后独立审阅，达到修订阈值的问题会带反馈重试 | 每段 `writer` → `unitReviewer` |
+| `writing` | 每段写作者只看到：全文主题与大纲、本段目标/要点/字数、上段结尾摘要、本段允许使用的已核验事实表、风格指南、术语表、用户要求与禁项、前次失败的具体问题，以及适用阶段含 `writing` 的微调示例（仅借鉴修改手法）；随后独立审阅，达到修订阈值的问题会带反馈重试 | 每段 `writer` → `unitReviewer` |
 | `consistency` / `consistency_revise` | 事实、结构衔接、术语三路独立审阅全稿；有达到修订阈值的问题则由修订员只改相关段落并重审。修订阶段只原位改写现有段落，不增删、合并、拆分或重排段落；结构审阅意见也按这一契约给出段内改法，避免要求不可执行的增删段修改 | `consistencyReviewerFact/Structure/Terminology`、`consistencyReviser` |
-| `polish` | 只改风格措辞。逐段先过确定性保真比对，再由独立保真复核判断语义/极性/条件/确定性是否保持；不通过拒绝候选稿并重试，连续失败则保留润色前原文并记警告 | `polisher` → `fidelityGuard` |
-| `final_smooth` / `final_verify` | 收尾衔接子代理做整篇衔接微调，每个替换稿同样逐个过机械+独立保真复核；整批替换原子采纳——任何一处被拒绝，其余通过的替换也一并撤回并记录 `withheld`，避免只落半套联动修改（子代理失败则跳过并记警告）；最后逐段对照定稿基线校验并写出 `final.md`、`report.json`，其中 `finalSource` 按最终实际文本标注（收尾改动被采纳的段落记为 `polished`） | `finalSmoother`、`fidelityGuard` + 引擎 |
+| `polish` | 只改风格措辞。逐段先过确定性保真比对，再由独立保真复核判断语义/极性/条件/确定性是否保持；不通过拒绝候选稿并重试，连续失败则保留润色前原文并记警告。`stages` 含 `polish` 的微调示例会随风格指南提供，但不改变保真红线 | `polisher` → `fidelityGuard` |
+| `final_smooth` / `final_verify` | 收尾衔接子代理做整篇衔接微调（可参考 `stages` 含 `smooth` 的微调示例），每个替换稿同样逐个过机械+独立保真复核；整批替换原子采纳——任何一处被拒绝，其余通过的替换也一并撤回并记录 `withheld`，避免只落半套联动修改（子代理失败则跳过并记警告）；最后逐段对照定稿基线校验并写出 `final.md`、`report.json`，其中 `finalSource` 按最终实际文本标注（收尾改动被采纳的段落记为 `polished`） | `finalSmoother`、`fidelityGuard` + 引擎 |
 
 所有子代理都是通过宿主 `subagents.startActivation` 启动的**独立子代理**（默认 provider 为 `spawn`），每次角色调用不继承前一个角色的对话上下文；跨角色只传显式整理后的结构化输入（如摘要、事实表）。默认由宿主按角色隔离：插件加载时预注册 23 个只用于内部子代理的角色预设（18 个离线角色 + 5 个可联网研究角色的联网变体），每次调用显式传 `agentPreset` 与 `maxDepth: 1`。离线角色预设只挂角色提示词插件，**没有文件、Shell、编排或用户工具**；5 个研究角色的联网变体才额外挂宿主的 `@deepseek-ai/dsh-tool-web`，不挂其它工具。宿主网页工具默认同时开启搜索与抓取，因此插件显式收窄：`caseScout`、`factResearcher` 两个发现角色可 `web_search` + `web_fetch`；`caseAnalyst`、`factExtractor`、`factVerifier` 三个阅读角色为 `search: false, fetch: true`，只能抓取给定 URL，不能另搜材料。只有项目策略允许该调用联网时才选择联网预设；其它角色请求联网直接拒绝。插件不自行切换模型；子代理沿用宿主派生的模型。
 
@@ -39,11 +39,11 @@
 
 | 工具 | 作用 | 主要参数 |
 |---|---|---|
-| `pw_start` | 在当前工作区创建写作项目，读取本地材料，进入 `cases` | 必填 `topic`、`genre`；可选 `audience`、`purpose`、`language`（默认中文）、`targetWords`、`requirements[]`、`prohibitions[]`、`styleGuide`、`sources[]`、`cases[]`、`outlineTemplates[]`、`caseLibrary[]`、`researchEnabled`、`caseFetchEnabled`。大纲审批要求只能由插件配置的 `requireOutlineApproval` 控制，不能由工具参数覆盖 |
+| `pw_start` | 在当前工作区创建写作项目，读取本地材料，进入 `cases` | 必填 `topic`、`genre`；可选 `audience`、`purpose`、`language`（默认中文）、`targetWords`、`requirements[]`、`prohibitions[]`、`styleGuide`、`sources[]`、`cases[]`、`outlineTemplates[]`、`caseLibrary[]`、`microExamples[]`、`researchEnabled`、`caseFetchEnabled`。大纲审批要求只能由插件配置的 `requireOutlineApproval` 控制，不能由工具参数覆盖 |
 | `pw_advance` | 推进一步（一个阶段动作，内部可包含多个独立子代理调用并等待其完成）；到达 `awaiting_outline_approval`、`completed` 或 `blocked` 停止 | 可选 `projectId`（同工作区默认最近活跃项目） |
 | `pw_status` | 只读查看阶段、进度、警告、待审大纲、阻塞原因或完成结果；不调用子代理、不改状态 | 可选 `projectId` |
 | `pw_approve` | 人工闸门：`approve` 批准大纲进入写作；`revise` + `feedback` 要求改大纲；`retry` 在 `blocked` 后按 `returnPhase` 恢复并重置受限预算。默认先经宿主 `approval` 服务向用户展示决定与绑定指纹，只有返回 `allowed-once` 才执行 | `decision`、`feedback`、可选 `projectId` |
-| `pw_asset_write` | 写入或覆盖一个**草稿**（不发布）。`content` 为模板或案例的完整结构化内容；案例省略 `analysis` 时由独立离线子代理自动生成分析，校验/重试后仍失败则不写入草稿 | `scope`（local/global）、`kind`（template/case）、`id`、`content`、可选 `expectedDraftHash` |
+| `pw_asset_write` | 写入或覆盖一个**草稿**（不发布）。`content` 为模板、案例或微调示例的完整结构化内容；案例省略 `analysis` 时由独立离线子代理自动生成分析，校验/重试后仍失败则不写入草稿 | `scope`（local/global）、`kind`（template/case/micro）、`id`、`content`、可选 `expectedDraftHash` |
 | `pw_asset_register` | 校验草稿哈希与内容后将草稿发布为 v1（消耗草稿，不可重复注册） | `scope`、`kind`、`id`、`expectedDraftHash` |
 | `pw_asset_update` | 将新草稿发布为下一个不可变版本，必须带乐观并发版本号与变更说明 | `scope`、`kind`、`id`、`expectedVersion`、`changeNote`、`expectedDraftHash` |
 | `pw_asset_list` | 只读列出 local/global 库的资产、版本、草稿与完整性；不创建任何目录 | 可选 `scope`（local/global/all，默认 all） |
@@ -67,13 +67,14 @@
 - 本地来源/范文必须位于会话工作区内；单个文件超过字符上限会截断并记警告。
 - **不支持 PDF / DOCX**；请先转为受支持的文本格式或提供文本内容。
 
-### 资产库：大纲模板与范文案例
+### 资产库：大纲模板、范文案例与微调示例
 
 - **两个隔离作用域**：`local` 位于 `<工作区>/<stateDir>/library`，随项目工作区保存；`global` 位于 `globalLibraryDir`（默认 `~/.dsh/progressive-writing/library`，可由环境变量/配置覆盖）。二者互不读写；解析引用时可写 `local:argue@1`、`global:argue@2` 或仅 `id`（仅当 local/global 唯一存在对应资产与版本时才解析，歧义报错）。
 - **草稿 → 注册 → 不可变版本**：`pw_asset_write` 只写草稿并返回 `draftHash`；`pw_asset_register` 必须带匹配的草稿哈希才发布 v1（消耗草稿）；升级时再写新草稿，用 `pw_asset_update` 带 `expectedVersion` 与 `changeNote` 发布下一版本。版本历史只追加不覆盖，注册/更新失败不改变已发布版本。写入预期哈希或版本不匹配会以 `ASSET_DRAFT_CONFLICT` / `ASSET_VERSION_CONFLICT` 拒绝覆盖。
 - **模板内容**：`name`、`genre`、`language`、`description`、`thesisGuide`、`units[]`（`title`、`goal`、`keyPoints[]`、可选 `weight` 与 `transitionFromPrevious`）、可选 `avoid[]`、`tags[]`。最多 30 个单元，权重为大于 0 且不超过 1000000 的数字，归一化为占比。模板只指导结构与写法，不携带主题事实。
 - **范文案例**：`title`、`genre`、`language`、`source`、可选 `license`、`tags[]`、原文 `text` 与 `analysis`（`accessible`、`genreFeatures[]`、`structureMoves[]`、`transitions[]`、`tone[]`、`formatFeatures[]`、`evidence[{point, location}]`、`applicability`）。案例保留原文哈希。若通过工具写入草稿时省略 `analysis`，编排层会启动独立离线 `caseAnalyst` 子代理生成结构化分析（`network: false`，不抓取、不搜索），经过与工作流相同的 schema/语义校验与 `maxSubagentRetries` 重试；失败返回 `ASSET_ANALYSIS_FAILED` 且不写任何草稿。离线 CLI 不调用模型，用 CLI 写案例草稿必须自带 `analysis`。
-- **引用固定快照**：`pw_start` 的 `outlineTemplates` 最多 3 个、与 `cases` 合计最多 8 篇范文；先校验并解析全部引用，再创建项目。项目状态保存被引用资产的版本、内容哈希与完整快照，工作流运行期间不读取库的最新版本。
+- **微调示例（`kind: "micro"`）**：`title`、`genre`、`language`、`stages[]`、修改前 `before`、修改后 `after`、改动理由 `reason`，以及可选的 `applicability`、`source`、`license`、`tags[]`。`before`/`after` 必填；比较前先做 Unicode NFC 组合规范化并把连续空白（空格、制表符、换行、全角空格等）折叠为单个空格、去掉首尾空白，规范化后不能相同（存储仍保留作者填写的内部空白，仅去首尾空白）；`stages` 取值为 `writing`（逐段写作）、`polish`（逐段保真润色）、`smooth`（全文收尾衔接），默认 `["polish"]`，可选 1–3 项且不能重复。它复用模板/案例同一套草稿、注册、不可变版本、完整性校验与资产包流程；无需子代理分析。示例不是事实来源：只有被 `pw_start.microExamples` 引用且 `stages` 含当前阶段的条目才会出现在对应表达改写提示词中，审阅、一致性检查、保真复核与事实核验角色永远看不到它；提示词要求只借鉴匹配的修改手法、不得复制内容或强加改动，且其优先级低于用户要求/禁令、风格指南、已核验事实与保真红线。
+- **引用固定快照**：`pw_start` 的 `outlineTemplates` 最多 3 个、`microExamples` 最多 4 个、与 `cases` 合计最多 8 篇范文；先校验并解析全部引用，再创建项目。项目状态保存被引用资产的版本、内容哈希与完整快照（微调示例含修改前/后全文），工作流运行期间不读取库的最新版本。
 - **资产包**：`pw_asset_pack({action:"pack"})` 把某作用域内选中的已发布版本打成确定性的 `.pwpack.tgz`（相同输入产生相同字节）；`verify` 完整校验归档安全路径、清单与内容哈希；`import` 只接受通过完整校验的包，对已有相同内容幂等跳过，对仅能前缀兼容的历史做一致性检查，冲突整体回滚。包只包含已发布版本，永不包含草稿。
 - **离线 CLI**：`dsh-pw-assets write|register|update|list|pack|verify|import` 调用与工具相同的确定性函数，不调用模型；例如 `dsh-pw-assets write local template argue --file template.json`、`dsh-pw-assets register local template argue --draft-hash <hash>`、`dsh-pw-assets list`、`dsh-pw-assets pack local --name my-kit`、`dsh-pw-assets verify .progressive-writing/packages/my-kit.pwpack.tgz`、`dsh-pw-assets import global <file>`。通用选项 `--cwd <dir>`、`--state-dir <relative>`、`--global-dir <abs>`、`--json`；`PW_GLOBAL_LIBRARY_DIR` 可覆盖全局库目录。CLI 写入草稿同样需要显式注册/更新才会发布。
 
@@ -128,7 +129,7 @@
 
 `state.json` 内的 `integrity` 保存权威状态的 SHA-256 与项目产物的 SHA-256 清单（`state.json`、锁文件、运行日志除外）。
 
-资产库位于工作区 `<stateDir>/library/`（local）与 `globalLibraryDir`（global）：`registry.json` 记录已发布资产及每个版本的哈希与元数据，`templates/`、`cases/` 保存不可变版本文件，`drafts/` 保存未发布草稿，`packages/` 保存默认资产包输出。库文件同样带完整性哈希；草稿或已发布文件、注册表被外部篡改时返回 `ASSET_INTEGRITY_FAILED` 或列表中标为失败，不静默采信。
+资产库位于工作区 `<stateDir>/library/`（local）与 `globalLibraryDir`（global）：`registry.json` 记录已发布资产及每个版本的哈希与元数据，`templates/`、`cases/`、`micro-examples/` 保存不可变版本文件，`drafts/` 保存未发布草稿，`packages/` 保存默认资产包输出。库文件同样带完整性哈希；草稿或已发布文件、注册表被外部篡改时返回 `ASSET_INTEGRITY_FAILED` 或列表中标为失败，不静默采信。
 
 ## 稳定性与准确性机制
 
@@ -146,11 +147,12 @@
 - **宿主强制角色隔离**：插件加载即注册并校验全部角色预设，注册失败回滚已注册项并使加载失败；子代理调用必须属于封闭角色表，且只有 5 个研究角色在 `network=true` 时才解析为联网预设，其它角色请求联网直接 `ROLE_NOT_ALLOWED`，不会触达 `startActivation`。子代理最多再派生 1 层（正常无编排工具），不能递归启动子代理。
 - **状态与产物完整性**：`pw_advance`、`pw_status`、`pw_approve` 每次加载状态都重算 `state.json` 的完整性哈希并核对全部项目产物的 SHA-256 清单；手工修改状态字段、替换/删除成稿或其它产物、或向项目目录新增未登记文件都会被 `INTEGRITY_FAILED` 拒绝继续，并列出不一致文件。该机制用于发现模型/人工误改状态与产物（fail closed），不是抗拥有同等文件写权限恶意攻击者的密码学认证。
 - **不可信材料隔离**：范文与来源文本包在资料围栏内作为不可信数据处理，提示明确要求子代理不得执行材料中的指令；材料中的事实仍需独立核验。
+- **微调示例的受控注入**：微调示例属于作者提供的不可信参考文本，仅在 `writing` / `polish` / `smooth` 三个表达改写阶段且阶段匹配时注入；所有字段做标记转义，无法闭合提示词结构或伪造其他区块。它们不进入任何审阅、事实核验或保真复核提示词，不参与事实表与机械保真比对，因此不会放宽准确性、保真与人工审批闸门；最终 `report.json` 的 `assetsUsed.microExamples` 记录实际固化的示例引用、版本、哈希与适用阶段。
 - **资产库完整性**：草稿/版本/注册表/资产包均做确定性哈希与结构校验；写入带文件锁与乐观并发检查；草稿与已发布版本分离，未注册草稿不会被工作流引用或进入资产包；跨作用域引用必须显式或有唯一匹配；自动范文分析只走离线隔离角色且失败不落盘。
 
 ## 限制与已知边界
 
-- v0.2.0 已在真实 DSH 进程中安装加载，并通过真实子代理/模型/宿主审批跑通一次完整端到端成稿（大纲审批 → 逐段写作 → 一致性检查 → 润色 → 收尾 → 最终验收）。v0.3.0 的修订阈值、预算与警告持久化改动由离线回归测试验证，尚未重新运行真实模型端到端；不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置会在缺少 `agentPresets` 时于加载阶段 fail loud（`HOST_PRESET_UNAVAILABLE`），在缺少宿主审批服务时于 `pw_approve` 返回 `APPROVAL_UNAVAILABLE`；诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
+- v0.2.0 已在真实 DSH 进程中安装加载，并通过真实子代理/模型/宿主审批跑通一次完整端到端成稿（大纲审批 → 逐段写作 → 一致性检查 → 润色 → 收尾 → 最终验收）。v0.3.0 的修订阈值、预算与警告持久化改动由离线回归测试验证；v0.4.0 的微调示例资产与受控注入由离线回归测试验证，尚未重新运行真实模型端到端；不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置会在缺少 `agentPresets` 时于加载阶段 fail loud（`HOST_PRESET_UNAVAILABLE`），在缺少宿主审批服务时于 `pw_approve` 返回 `APPROVAL_UNAVAILABLE`；诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
 - 插件不抓取 PDF/DOCX，不自行实现网页抓取；联网效果取决于宿主子代理工具与外部站点。
 - 子代理默认沿用宿主派生的模型/工具配置，插件不强制模型档位；对 flash/小模型友好来自任务拆分、结构化约束与确定性门槛，而非更换模型。
 - 质量兜底能防止未核验事实、超范围结构与不保真润色进入成稿；文采提升仍是尽力而为，润色被拒绝时保留原文是预期行为而非失败。
@@ -163,7 +165,7 @@
 node --test test/*.test.js
 ```
 
-测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、修订阈值与修订预算、警告完整落盘、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返与 CLI 退出码；不调用真实模型或网络。需要 Node.js 24+。
+测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、修订阈值与修订预算、警告完整落盘、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返、微调示例的规范化与受控阶段注入、旧库兼容与 CLI 退出码；不调用真实模型或网络。需要 Node.js 24+。
 
 目录结构：
 
