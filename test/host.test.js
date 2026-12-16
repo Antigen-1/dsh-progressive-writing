@@ -1,0 +1,329 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  APPROVAL_DECISIONS, approvalOutcomeError, buildApprovalBinding, canonicalJson,
+  requestHostApproval, sameApprovalBinding, sha256Stable, sha256Text,
+} from '../lib/approval.js'
+import { HostAgentAdapter } from '../lib/adapter.js'
+import { ProgressiveWritingEngine, normalizeConfig } from '../lib/engine.js'
+import { apply, registerSkills } from '../lib/index.js'
+import { NETWORK_ROLES, ROLE_NAMES, presetIdFor } from '../lib/roles.js'
+import {
+  buildRolePresetDefinitions,
+  registerRolePresets, ROLE_PLUGIN_PATH, WEB_TOOL_PLUGIN,
+} from '../lib/presets.js'
+import { normalizeToolOutput, registerTools } from '../lib/tools.js'
+import { WorkflowError } from '../lib/util.js'
+import { makeFake, makeWorkspace, START_ARGS } from './helpers.js'
+
+const PARENT = { id: 'lead-host-test' }
+const signal = new AbortController().signal
+const exec = (extra = {}) => ({ agent: PARENT, signal, ...extra })
+
+test('closed role catalogue builds 23 eager presets with least-privilege tool composition', () => {
+  assert.equal(ROLE_NAMES.length, 18)
+  assert.equal(NETWORK_ROLES.size, 5)
+  const defs = buildRolePresetDefinitions()
+  assert.equal(defs.length, 23)
+  assert.equal(new Set(defs.map((d) => d.id)).size, 23)
+  for (const role of ROLE_NAMES) {
+    const offline = defs.find((d) => d.id === presetIdFor(role))
+    assert.ok(offline, `offline preset for ${role}`)
+    assert.equal(offline.plugins.length, 1)
+    assert.equal(offline.plugins[0].id, 'role')
+    assert.equal(offline.plugins[0].config.role, role)
+    assert.ok(offline.plugins[0].name.startsWith('file://'))
+    if (NETWORK_ROLES.has(role)) {
+      const web = defs.find((d) => d.id === presetIdFor(role, { network: true }))
+      assert.ok(web)
+      assert.deepEqual(web.plugins.map((p) => p.id), ['role', 'web'])
+      assert.equal(web.plugins[1].name, WEB_TOOL_PLUGIN)
+      assert.deepEqual(web.plugins[1].config, {
+        search: role === 'caseScout' || role === 'factResearcher',
+        fetch: true,
+        searchTimeoutMs: 60000,
+      })
+      if (role === 'caseScout' || role === 'factResearcher') assert.equal(web.plugins[1].config.search, true)
+      else assert.equal(web.plugins[1].config.search, false, 'URL-reading roles can fetch only and cannot run extra searches')
+      assert.equal(offline.plugins.some((p) => p.id === 'web'), false)
+    } else {
+      assert.throws(() => presetIdFor(role, { network: true }), /不允许联网/)
+      assert.equal(defs.some((d) => d.id === presetIdFor(role) && d.plugins.some((p) => p.id === 'web')), false)
+    }
+  }
+  assert.ok(ROLE_PLUGIN_PATH.endsWith('preset-plugin.js'))
+})
+
+test('registerRolePresets refuses missing services and rolls back a broken mount', async () => {
+  await assert.rejects(registerRolePresets({ get: () => undefined }), (e) => e.code === 'HOST_PRESET_UNAVAILABLE')
+
+  const live = new Map()
+  const removed = []
+  const healthy = {
+    register(def) {
+      live.set(def.id, def)
+      return () => { removed.push(def.id); live.delete(def.id) }
+    },
+    resolve(id) { return live.get(id) ? { id, broken: null } : null },
+  }
+  const registered = await registerRolePresets({ get: (name) => (name === 'agentPresets' ? healthy : undefined) })
+  assert.equal(registered.ids.length, 23)
+  assert.equal(live.size, 23)
+  await registered.dispose()
+  assert.equal(live.size, 0)
+  assert.equal(removed.length, 23)
+
+  const brokenRemoved = []
+  let count = 0
+  const brokenService = {
+    register(def) {
+      count += 1
+      return () => { brokenRemoved.push(def.id) }
+    },
+    resolve(id) { return { id, broken: count === 3 ? 'plugin mount failed' : null } },
+  }
+  await assert.rejects(registerRolePresets({ get: () => brokenService }), (e) => e.code === 'HOST_PRESET_BROKEN')
+  assert.equal(brokenRemoved.length, 3, 'the failing preset and all earlier presets are unregistered')
+})
+
+test('HostAgentAdapter sends host-enforced role preset and depth=1; disallowed network roles never spawn', async () => {
+  const calls = []
+  const service = {
+    async startActivation(args) {
+      calls.push(args)
+      return { result: Promise.resolve({ structured: { ok: true }, stopReason: 'completed' }), dispose: async () => {} }
+    },
+  }
+  const adapter = new HostAgentAdapter({ get: (name) => (name === 'subagents' ? service : undefined) })
+  const base = {
+    role: 'writer', label: 'pw-writer-U01-a1', prompt: '写第一段', schema: { type: 'object' }, signal,
+    parent: PARENT, cwd: 'C:/workspace', config: { subagentProvider: 'spawn', hostRolePresets: true },
+  }
+  await adapter.run(base)
+  assert.equal(calls[0].agentPreset, presetIdFor('writer'))
+  assert.equal(calls[0].maxDepth, 1)
+  await adapter.run({ ...base, role: 'factResearcher', network: true })
+  assert.equal(calls[1].agentPreset, presetIdFor('factResearcher', { network: true }))
+  assert.equal(calls[1].maxDepth, 1)
+  await assert.rejects(adapter.run({ ...base, role: 'writer', network: true }), (e) => e.code === 'ROLE_NOT_ALLOWED')
+  await assert.rejects(adapter.run({ ...base, role: 'not-a-role' }), (e) => e.code === 'ROLE_NOT_ALLOWED')
+  assert.equal(calls.length, 2, 'rejected roles never reach startActivation')
+  await adapter.run({ ...base, config: { subagentProvider: 'spawn', hostRolePresets: false } })
+  assert.equal(calls[2].agentPreset, undefined)
+  assert.equal(calls[2].maxDepth, undefined)
+})
+
+test('approval binding helpers are deterministic and distinguish stale decisions', () => {
+  assert.deepEqual(APPROVAL_DECISIONS, ['approve', 'revise', 'retry'])
+  assert.equal(canonicalJson({ b: 1, a: { d: 2, c: 3 } }), '{"a":{"c":3,"d":2},"b":1}')
+  assert.match(sha256Stable({ a: 1 }), /^[0-9a-f]{64}$/)
+  const outline = { version: 1, title: '标题', thesis: '主旨', units: [{ id: 'U01', title: '一', targetWords: 50 }] }
+  const state = { projectId: 'p', phase: 'awaiting_outline_approval', outline }
+  const a = buildApprovalBinding(state, { decision: 'approve', feedback: '同意' })
+  const b = buildApprovalBinding(state, { decision: 'approve', feedback: ' 同意 ' })
+  assert.ok(sameApprovalBinding(a.binding, b.binding))
+  assert.ok(a.display.zh.includes('批准写作大纲第 1 版'))
+  assert.ok(a.display.en.includes('approve writing outline v1'))
+  assert.equal(a.binding.outlineHash, sha256Stable(outline))
+  assert.equal(a.binding.feedbackHash, sha256Text('同意'))
+  const changed = buildApprovalBinding({ ...state, outline: { ...outline, version: 2 } }, { decision: 'approve', feedback: '同意' })
+  assert.equal(sameApprovalBinding(a.binding, changed.binding), false)
+  const revise = buildApprovalBinding(state, { decision: 'revise', feedback: '补充背景' })
+  assert.equal(revise.binding.decision, 'revise')
+  assert.ok(!sameApprovalBinding(a.binding, revise.binding))
+  assert.throws(() => buildApprovalBinding(state, { decision: 'revise', feedback: '  ' }), (e) => e.code === 'FEEDBACK_REQUIRED')
+  assert.throws(() => buildApprovalBinding(state, { decision: 'maybe' }), (e) => e.code === 'INVALID_DECISION')
+  assert.throws(() => buildApprovalBinding(state, { decision: 'retry' }), (e) => e.code === 'INVALID_STATE')
+  const blockedState = { projectId: 'p', phase: 'blocked', blocked: { code: 'UNIT_REJECTED', returnPhase: 'writing', message: '未通过' } }
+  const retry = buildApprovalBinding(blockedState, { decision: 'retry', feedback: '' })
+  assert.equal(retry.binding.blockedCode, 'UNIT_REJECTED')
+  assert.ok(retry.display.zh.includes('从阻塞 [UNIT_REJECTED] 恢复'))
+  for (const [outcome, code] of [['rejected', 'APPROVAL_REJECTED'], ['cancelled', 'APPROVAL_CANCELLED'], ['unavailable', 'APPROVAL_UNAVAILABLE']]) {
+    assert.equal(approvalOutcomeError(outcome).code, code)
+  }
+})
+
+test('requestHostApproval only forwards to the host service and fails closed on absence/errors', async () => {
+  const seen = []
+  const ok = await requestHostApproval({ get: (n) => (n === 'approval' ? { request: async (r) => { seen.push(r); return 'allowed-once' } } : undefined) }, exec(), { display: { zh: '确认', en: 'Confirm' } })
+  assert.equal(ok, 'allowed-once')
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].toolName, 'pw_approve')
+  assert.equal(seen[0].agent, PARENT)
+  assert.equal(seen[0].displayReason.zh, '确认')
+  assert.equal(await requestHostApproval({ get: () => undefined }, exec()), 'unavailable')
+  assert.equal(await requestHostApproval({ get: () => ({ request: async () => 'allowed-once' }) }, { signal }), 'unavailable')
+  assert.equal(await requestHostApproval({ get: () => ({ request: async () => { throw new Error('boom') } }) }, exec()), 'unavailable')
+  const ac = new AbortController(); ac.abort()
+  assert.equal(await requestHostApproval({ get: () => ({ request: async () => 'allowed-once' }) }, { agent: PARENT, signal: ac.signal }), 'cancelled')
+})
+
+test('pw_approve fails closed on host rejection, records host-approval only after allowed-once', async () => {
+  const cwd = await makeWorkspace()
+  const fake = makeFake()
+  const registered = []
+  const requests = []
+  let available = true
+  let outcome = 'rejected'
+  const ctx = {
+    tools: { register: (t) => registered.push(t) },
+    get: (name) => {
+      if (name === 'workingDirectory') return { ensure: async () => cwd }
+      if (name === 'approval' && available) return { request: async (req) => { requests.push(req); return outcome } }
+      return undefined
+    },
+  }
+  await registerTools(ctx, { config: normalizeConfig({ hostApproval: true }), adapter: fake })
+  const t = Object.fromEntries(registered.map((x) => [x.name, x]))
+  const started = await t.pw_start.execute(START_ARGS, exec())
+  assert.equal(started.ok, true)
+  const pid = started.projectId
+  let last
+  for (let i = 0; i < 30; i++) {
+    last = await t.pw_advance.execute({}, exec())
+    if (last.phase === 'awaiting_outline_approval') break
+  }
+  assert.equal(last.phase, 'awaiting_outline_approval')
+  const statePath = join(cwd, '.progressive-writing', pid, 'state.json')
+  const readState = async () => JSON.parse(await readFile(statePath, 'utf8'))
+
+  const rejected = await t.pw_approve.execute({ decision: 'approve', feedback: '同意' }, exec())
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.code, 'APPROVAL_REJECTED')
+  assert.equal(requests.length, 1)
+  assert.ok(requests[0].displayReason.zh.includes('批准写作大纲第 1 版'))
+  let state = await readState()
+  assert.equal(state.phase, 'awaiting_outline_approval')
+  assert.equal(state.outline.approval, null, 'rejected request must not record an approval')
+
+  available = false
+  const unavailable = await t.pw_approve.execute({ decision: 'approve' }, exec())
+  assert.equal(unavailable.code, 'APPROVAL_UNAVAILABLE')
+  state = await readState()
+  assert.equal(state.phase, 'awaiting_outline_approval')
+  assert.equal(state.outline.approval, null)
+
+  available = true
+  outcome = 'allowed-once'
+  const allowed = await t.pw_approve.execute({ decision: 'approve', feedback: '同意' }, exec())
+  assert.equal(allowed.ok, true)
+  assert.equal(allowed.phase, 'writing')
+  assert.equal(requests.length, 2)
+  state = await readState()
+  assert.equal(state.phase, 'writing')
+  assert.equal(state.outline.approval.mode, 'user')
+  assert.equal(state.outline.approval.channel, 'host-approval')
+  assert.equal(state.outline.approval.version, 1)
+  assert.equal(state.outline.approval.note, '同意')
+})
+
+test('engine.approve rejects a stale host binding and accepts the exact preview binding', async () => {
+  const cwd = await makeWorkspace()
+  const fake = makeFake()
+  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake })
+  const started = await engine.start(START_ARGS, { parent: PARENT, signal })
+  const pid = started.projectId
+  let gate
+  for (let i = 0; i < 30; i++) {
+    gate = await engine.advance(pid, { parent: PARENT, signal })
+    if (gate.phase === 'awaiting_outline_approval') break
+  }
+  assert.equal(gate.phase, 'awaiting_outline_approval')
+  const preview = await engine.previewApproval(pid, { decision: 'approve', feedback: '同意' })
+  await assert.rejects(engine.approve(pid, { decision: 'approve', feedback: '同意' }, { parent: PARENT, signal, hostBinding: { ...preview.binding, outlineHash: '0'.repeat(64) } }), (e) => e.code === 'APPROVAL_STALE')
+  assert.equal((await engine.status(pid)).phase, 'awaiting_outline_approval')
+  const ok = await engine.approve(pid, { decision: 'approve', feedback: '同意' }, { parent: PARENT, signal, hostBinding: preview.binding })
+  assert.equal(ok.phase, 'writing')
+  const after = JSON.parse(await readFile(join(cwd, '.progressive-writing', pid, 'state.json'), 'utf8'))
+  assert.equal(after.outline.approval.channel, 'host-approval')
+})
+
+test('integrity fails closed when state.json or an artifact is modified outside the engine', async () => {
+  const cwd = await makeWorkspace()
+  const engine = new ProgressiveWritingEngine({ cwd, adapter: makeFake() })
+  const started = await engine.start(START_ARGS, { parent: PARENT, signal })
+  const pid = started.projectId
+  for (let i = 0; i < 30; i++) {
+    const r = await engine.advance(pid, { parent: PARENT, signal })
+    if (r.phase === 'awaiting_outline_approval') break
+  }
+  const statePath = join(cwd, '.progressive-writing', pid, 'state.json')
+  const state = JSON.parse(await readFile(statePath, 'utf8'))
+  assert.equal(state.integrity.version, 1)
+  assert.ok(state.integrity.stateHash)
+  assert.ok(Object.keys(state.integrity.artifacts).includes('outline.v1.json'))
+  assert.equal(Object.keys(state.integrity.artifacts).includes('state.json'), false)
+  assert.equal(Object.keys(state.integrity.artifacts).includes('run-log.jsonl'), false)
+  state.phase = 'writing'
+  await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+  await assert.rejects(engine.advance(pid, { parent: PARENT, signal }), (e) => e.code === 'INTEGRITY_FAILED')
+  await assert.rejects(engine.status(pid), (e) => e.code === 'INTEGRITY_FAILED')
+
+  const cwd2 = await makeWorkspace()
+  const engine2 = new ProgressiveWritingEngine({ cwd: cwd2, adapter: makeFake() })
+  const started2 = await engine2.start(START_ARGS, { parent: PARENT, signal })
+  const pid2 = started2.projectId
+  for (let i = 0; i < 30; i++) {
+    const r = await engine2.advance(pid2, { parent: PARENT, signal })
+    if (r.phase === 'awaiting_outline_approval') break
+  }
+  const outlinePath = join(cwd2, '.progressive-writing', pid2, 'outline.v1.json')
+  const original = await readFile(outlinePath, 'utf8')
+  await writeFile(outlinePath, `${original}\n`, 'utf8')
+  await assert.rejects(engine2.advance(pid2, { parent: PARENT, signal }), (e) => e.code === 'INTEGRITY_FAILED' && e.details.changed.includes('outline.v1.json'))
+  await assert.rejects(engine2.status(pid2), (e) => e.code === 'INTEGRITY_FAILED')
+  await writeFile(outlinePath, original, 'utf8')
+  assert.equal((await engine2.status(pid2)).phase, 'awaiting_outline_approval', 'restoring the original bytes restores integrity')
+})
+
+test('plugin apply eagerly registers presets, disposes them, and fails loud without host preset service', async () => {
+  const live = new Map()
+  const removed = []
+  const effects = []
+  const skills = []
+  const tools = []
+  const sections = []
+  const presetService = {
+    register(def) {
+      live.set(def.id, def)
+      return () => { removed.push(def.id); live.delete(def.id) }
+    },
+    resolve(id) { return live.get(id) ? { id, broken: null } : null },
+  }
+  const ctx = {
+    get: (name) => {
+      if (name === 'agentPresets') return presetService
+      if (name === 'workingDirectory') return { ensure: async () => 'C:/workspace' }
+      return undefined
+    },
+    tools: { register: (t) => tools.push(t) },
+    skills: { register: (s) => skills.push(s) },
+    systemPrompt: { section: (s) => sections.push(s) },
+    effect: (fn) => effects.push(fn),
+  }
+  await apply(ctx, {})
+  assert.equal(live.size, 23)
+  assert.equal(skills.length, 1)
+  assert.equal(skills[0].name, 'progressive-writing')
+  assert.equal(tools.length, 4)
+  assert.equal(sections.length, 1)
+  assert.equal(effects.length, 1)
+  const disposer = effects[0]()
+  await disposer()
+  assert.equal(live.size, 0)
+  assert.equal(removed.length, 23)
+
+  const missing = { get: () => undefined, tools: { register: () => { throw new Error('must not register tools') } }, skills: { register: () => { throw new Error('must not register skill') } }, systemPrompt: { section: () => { throw new Error('must not register section') } } }
+  await assert.rejects(apply(missing, {}), (e) => e.code === 'HOST_PRESET_UNAVAILABLE')
+  assert.throws(() => normalizeConfig({ hostApproval: 'yes' }), (e) => e.code === 'INVALID_CONFIG')
+  assert.throws(() => normalizeConfig({ hostRolePresets: 1 }), (e) => e.code === 'INVALID_CONFIG')
+  const legacy = normalizeConfig({ hostApproval: false, hostRolePresets: false })
+  assert.equal(legacy.hostApproval, false)
+  assert.equal(legacy.hostRolePresets, false)
+  assert.equal(normalizeConfig({}).hostApproval, true)
+  assert.equal(normalizeConfig({}).hostRolePresets, true)
+  assert.equal(typeof registerSkills, 'function')
+  assert.equal(typeof normalizeToolOutput, 'function')
+})

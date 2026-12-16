@@ -1,0 +1,23 @@
+# dsh-progressive-writing bundle patch.
+# Inserts one plugin row into the host composition of a dsh profile.
+# The plugin registers the progressive-writing skill, pw_* workflow tools and
+# a short system-prompt section. It also registers 23 host-enforced role presets
+# (18 offline roles + 5 network-capable research roles) so each child gets a
+# closed tool composition; pw_approve asks the DSH host approval service.
+# All work products live under stateDir inside the session workspace.
+- insert:
+    - id: dsh-progressive-writing
+      name: dsh-progressive-writing
+      config:
+        stateDir: .progressive-writing
+        subagentProvider: spawn
+        requireOutlineApproval: true
+        hostApproval: true
+        hostRolePresets: true
+        researchEnabled: true
+        caseFetchEnabled: true
+        maxOutlineRounds: 2
+        maxUnitRepairs: 2
+        maxConsistencyRounds: 2
+        maxPolishRetries: 2
+        maxParallel: 3

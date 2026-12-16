@@ -1,0 +1,159 @@
+# dsh-progressive-writing
+
+面向 **DeepSeek Harness（DSH）** 的渐进式写作工作流插件，为 flash / 小参数模型设计：把一篇长文拆成确定性阶段，每一步只交给独立子代理一件结构化的小任务，并用自动校验、独立审阅和保真复核兜底。**先保证稳定与准确，再谈风格与措辞。**
+
+> 版本：0.1.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
+
+## 工作流
+
+```
+范文学习(cases) → 事实抽取+独立核验(facts) → 拟定大纲(outline_draft)
+   → 双审阅(outline_review) → 必要时修订(outline_revise)
+   → 用户审批(awaiting_outline_approval)
+   → 逐段写作+独立审阅(writing)
+   → 全文三路一致性检查(consistency) → 必要时定向修订(consistency_revise)
+   → 逐段保真润色(polish) → 收尾衔接微调(final_smooth) → 最终验收(final_verify) → completed
+```
+
+任何阶段超过重试上限或遇到环境/材料问题进入 `blocked`，保留现场，由用户决定 `retry`。
+
+| 阶段 | 做什么 | 谁来做 |
+|---|---|---|
+| `cases` | 学习给定范文的可迁移结构与风格；未给范文且允许联网时检索 1–3 篇公开范文并汇总成风格指南；无范文时退回内置体裁模板 | `caseScout` → 每篇一个 `caseAnalyst` |
+| `facts` | 从来源抽取候选事实并逐条独立核验；允许联网时补充研究事实。只有 `verified` 事实进入写作事实表 | 每来源 `factExtractor` → `factResearcher`（可选）→ 按来源分组 `factVerifier` |
+| `outline_draft` | 产出标题、中心主旨与段落单元：每段目标、要点、目标字数、引用事实编号、承接方式 | `outlineArchitect` |
+| `outline_review` / `outline_revise` | 结构与可读性两位审阅员独立审阅；不通过则由修订员按意见出新版并重审 | `outlineReviewerStructure`、`outlineReviewerReadability`、`outlineReviser` |
+| `awaiting_outline_approval` | 默认人工闸门：完整大纲交用户审阅；批准后才进入写作 | 用户（`pw_approve`） |
+| `writing` | 每段写作者只看到：全文主题与大纲、本段目标/要点/字数、上段结尾摘要、本段允许使用的已核验事实表、风格指南、术语表、用户要求与禁项、前次失败的具体问题；随后独立审阅，失败带反馈重试 | 每段 `writer` → `unitReviewer` |
+| `consistency` / `consistency_revise` | 事实、结构衔接、术语三路独立审阅全稿；有阻断/major 问题则由修订员只改相关段落并重审。修订阶段只原位改写现有段落，不增删、合并、拆分或重排段落；结构审阅意见也按这一契约给出段内改法，避免要求不可执行的增删段修改 | `consistencyReviewerFact/Structure/Terminology`、`consistencyReviser` |
+| `polish` | 只改风格措辞。逐段先过确定性保真比对，再由独立保真复核判断语义/极性/条件/确定性是否保持；不通过拒绝候选稿并重试，连续失败则保留润色前原文并记警告 | `polisher` → `fidelityGuard` |
+| `final_smooth` / `final_verify` | 收尾衔接子代理做整篇衔接微调，每个替换稿同样逐个过机械+独立保真复核；整批替换原子采纳——任何一处被拒绝，其余通过的替换也一并撤回并记录 `withheld`，避免只落半套联动修改（子代理失败则跳过并记警告）；最后逐段对照定稿基线校验并写出 `final.md`、`report.json`，其中 `finalSource` 按最终实际文本标注（收尾改动被采纳的段落记为 `polished`） | `finalSmoother`、`fidelityGuard` + 引擎 |
+
+所有子代理都是通过宿主 `subagents.startActivation` 启动的**独立子代理**（默认 provider 为 `spawn`），每次角色调用不继承前一个角色的对话上下文；跨角色只传显式整理后的结构化输入（如摘要、事实表）。默认由宿主按角色隔离：插件加载时预注册 23 个只用于内部子代理的角色预设（18 个离线角色 + 5 个可联网研究角色的联网变体），每次调用显式传 `agentPreset` 与 `maxDepth: 1`。离线角色预设只挂角色提示词插件，**没有文件、Shell、编排或用户工具**；5 个研究角色的联网变体才额外挂宿主的 `@deepseek-ai/dsh-tool-web`，不挂其它工具。宿主网页工具默认同时开启搜索与抓取，因此插件显式收窄：`caseScout`、`factResearcher` 两个发现角色可 `web_search` + `web_fetch`；`caseAnalyst`、`factExtractor`、`factVerifier` 三个阅读角色为 `search: false, fetch: true`，只能抓取给定 URL，不能另搜材料。只有项目策略允许该调用联网时才选择联网预设；其它角色请求联网直接拒绝。插件不自行切换模型；子代理沿用宿主派生的模型。
+
+## 工具
+
+插件注册 4 个模型工具、1 个技能（`progressive-writing`）、一段简短系统提示，以及 23 个内部角色预设。
+
+| 工具 | 作用 | 主要参数 |
+|---|---|---|
+| `pw_start` | 在当前工作区创建写作项目，读取本地材料，进入 `cases` | 必填 `topic`、`genre`；可选 `audience`、`purpose`、`language`（默认中文）、`targetWords`、`requirements[]`、`prohibitions[]`、`styleGuide`、`sources[]`、`cases[]`、`researchEnabled`、`caseFetchEnabled`。大纲审批要求只能由插件配置的 `requireOutlineApproval` 控制，不能由工具参数覆盖 |
+| `pw_advance` | 推进一步（一个阶段动作，内部可包含多个独立子代理调用并等待其完成）；到达 `awaiting_outline_approval`、`completed` 或 `blocked` 停止 | 可选 `projectId`（同工作区默认最近活跃项目） |
+| `pw_status` | 只读查看阶段、进度、警告、待审大纲、阻塞原因或完成结果；不调用子代理、不改状态 | 可选 `projectId` |
+| `pw_approve` | 人工闸门：`approve` 批准大纲进入写作；`revise` + `feedback` 要求改大纲；`retry` 在 `blocked` 后按 `returnPhase` 恢复并重置受限预算。默认先经宿主 `approval` 服务向用户展示决定与绑定指纹，只有返回 `allowed-once` 才执行 | `decision`、`feedback`、可选 `projectId` |
+
+### 使用方式
+
+安装并在 DSH 中启用后，直接用自然语言提出写作任务即可（如“帮我写一篇关于……的科普文章，面向……，约 3000 字”），agent 会加载 `progressive-writing` 技能并调用 `pw_start` / `pw_advance`。也可显式说“用渐进式写作工作流写……”。
+
+`pw_*` 的返回约定：
+
+- 成功：`{ ok: true, projectId, title, genre, phase, action, message, progress: { done, total, factsTotal, factsVerified, outlineVersion }, warnings, ... }`；`completed` 时带 `finalPath`、`reportPath`，`awaiting_outline_approval` 时带完整 `outline`。
+- 失败：`{ ok: false, code, error, details?, hint? }`。
+- 典型流程：`pw_start` → 循环 `pw_advance` 至 `awaiting_outline_approval` → 把完整大纲交用户审阅 → 用户批准后 `pw_approve({ decision: "approve" })` → 继续 `pw_advance` 至 `completed`（或 `blocked` 时如实报告）。
+
+### 启动参数说明
+
+- `sources`：事实来源，可为工作区内相对路径的文本文件/目录，或 `http(s)` 链接。支持的本地扩展名：`.md .markdown .txt .json .jsonl .csv .tsv .yaml .yml .xml .html .htm`。
+- `cases`：范文，本地文本/网页文件或 `http(s)` 链接；只用于学习可迁移的结构与风格，不作为主题事实依据；最多 8 篇。
+- `researchEnabled=false`：跳过联网事实研究与 URL 来源，仅用本地材料。`caseFetchEnabled=false`：不抓取网页范文、不联网找范文。
+- 本地来源/范文必须位于会话工作区内；单个文件超过字符上限会截断并记警告。
+- **不支持 PDF / DOCX**；请先转为受支持的文本格式或提供文本内容。
+
+## 安装与配置
+
+本包是带 `cordis.patch.yml` 的 DSH 插件 bundle（`package.json` 的 `dsh.bundle.patch`）。在 DSH 插件管理中从本地路径安装/启用本目录即可；安装后新开会话生效。本仓库未假定已经安装。
+
+`cordis.patch.yml` 中的默认配置（均可在插件配置中覆盖，非法配置在加载时抛 `INVALID_CONFIG`）：
+
+| 配置键 | 默认 | 含义与范围 |
+|---|---|---|
+| `stateDir` | `.progressive-writing` | 工作区内的相对状态目录（禁止绝对路径与 `..`） |
+| `subagentProvider` | `spawn` | 宿主 `subagents` 服务中已注册的 provider 名称 |
+| `requireOutlineApproval` | `true` | 大纲双审阅通过后是否等待用户批准 |
+| `hostApproval` | `true` | `pw_approve` 必须经宿主 `approval.request` 确认为 `allowed-once` 才改状态；宿主无审批服务时返回 `APPROVAL_UNAVAILABLE`，不会静默放行。仅诊断/自定义宿主可设 `false` 退回工具参数直接审批 |
+| `hostRolePresets` | `true` | 加载时向宿主 `agentPresets` 注册并使用 23 个角色隔离预设；注册失败或预设挂载损坏立即抛 `HOST_PRESET_*` 并回滚，不启动未隔离子代理。仅旧宿主诊断可设 `false` |
+| `researchEnabled` | `true` | 允许联网补充事实研究与读取 URL 来源 |
+| `caseFetchEnabled` | `true` | 允许联网抓取/检索范文 |
+| `maxOutlineRounds` | `2` | 大纲最多修订次数（0–10） |
+| `maxUnitRepairs` | `2` | 单段写作最多修复次数（0–10；即最多尝试 1+该值 次） |
+| `maxConsistencyRounds` | `2` | 全文一致性最多修订次数（0–10） |
+| `maxPolishRetries` | `2` | 单段润色最多重试次数（0–10）；仍失败保留原文，不阻塞 |
+| `maxParallel` | `3` | 独立子代理并发上限（1–8） |
+| `maxSubagentRetries` | `1` | 单次角色调用在输出不合格/可重试错误后额外重试次数（0–5） |
+| `maxSourceChars` | `48000` | 单个本地来源最多读取字符数（1000–200000） |
+| `maxCaseChars` | `24000` | 单篇本地范文最多读取字符数（1000–100000） |
+| `maxSourceFiles` | `40` | 来源数量上限（1–200） |
+
+联网研究、网页范文读取与本地/网页文本理解都发生在**子代理**内。本地材料读取由编排层在 `pw_start` 时完成，子代理只收到整理后的材料/事实上下文；联网角色使用带宿主网页抓取工具的联网预设，若网络不可用或无法读取，会按既定策略降级记警告或在无可用事实来源时阻塞，不会静默编造。
+
+## 项目产物
+
+每个项目在 `<工作区>/<stateDir>/<projectId>/` 下保存过程与结果；`<stateDir>/active.json` 指向最近活跃项目。状态与产物由工具持久化，中断或切换会话后可用 `pw_status` 查看并继续 `pw_advance`。
+
+| 文件/目录 | 内容 |
+|---|---|
+| `brief.json`、`materials.json` | 规范化写作任务书、已登记材料（本地文本快照或 URL 引用） |
+| `cases.json`、`facts.json` | 风格指南与范文分析；全部候选事实及核验状态（`verified`/`conflicting`/`unverified`）与理由 |
+| `outline.vN.json` | 每版结构化大纲 |
+| `reviews/` | 大纲每轮双审阅结果 |
+| `units/<id>.vN.json` | 每段每个被接受版本（写作或一致性修订） |
+| `attempts/` | 未通过的写作尝试、问题与审阅摘要 |
+| `baseline/<id>.json` | 一致性检查通过时的定稿基线，用于保真润色对照 |
+| `consistency-report.json` | 全文一致性审阅报告与问题清单 |
+| `polish-log.jsonl`、`run-log.jsonl` | 润色/收尾每个候选的采纳或拒绝记录；子代理调用与阶段日志 |
+| `final.md`、`report.json` | 最终成稿（Markdown）与验收报告（字数、逐段状态、一致性/润色统计、警告） |
+| `state.json`、`state.lock` | 可恢复状态与项目级互斥锁 |
+
+`state.json` 内的 `integrity` 保存权威状态的 SHA-256 与项目产物的 SHA-256 清单（`state.json`、锁文件、运行日志除外）。
+
+## 稳定性与准确性机制
+
+- **确定性编排**：阶段与预算由引擎代码控制，模型只负责各自的结构化角色任务；每次 `pw_advance` 是有界动作，结果落盘并原子写状态，失败保留现场。
+- **结构化输出 + 自动校验**：子代理必须调用结构化输出；输出先过 JSON schema，再过语义校验（如事实编号合法性、段落编号有效性、非空、字数上限、修订必须与当前正文不同），不合格带具体反馈重试；重试耗尽进入 `blocked`。
+- **事实闸门**：只有 `verified` 事实进入大纲与写作上下文；每条事实附原文引文与位置。事实核验员与抽取员是不同独立调用，本地来源核验员能看到原文；联网来源须给出 `http(s)` 链接。未核验事实不会成为硬依据。
+- **独立审阅**：大纲双审阅、每段审阅、全文三路审阅彼此独立；审阅员只提供结构化判断，不能直接改稿；修订稿仍要重审。
+- **字数与范围**：每段目标字数由大纲定义，写作后机械检查合理范围（约目标 50%–180%，下限至少 20 字），超范围直接带反馈重试。
+- **润色保真门**：润色与收尾替换必须同时通过（1）确定性比对——数字/量词、引号/书名引文、引用标记不增不减不改写；（2）独立保真复核——语义/极性/条件/确定性与事实保持一致。自评未确认保真、复核失败或机械比对不一致的候选全部拒绝；逐段润色连续失败保留原文并写入 `warnings` 与报告。全文收尾阶段按整批原子处理：同一轮任一处替换未通过复核，整批都保留替换前正文，通过但被撤回的替换数记在 `smoothing.withheld`，避免相邻段落的联动修改只生效一半。
+- **最终验收**：逐段核对润色完成状态与定稿基线保真比对，全部通过才写 `final.md` 与 `report.json`；否则 `FINAL_VERIFICATION_FAILED`，不得交付。
+- **项目锁**：同一项目同时只允许一个推进/审批调用；跨进程用独占锁文件并支持过期锁恢复。
+- **宿主侧人工确认**：`pw_approve` 的 `decision` 只是模型发起的请求；工具层先用当前大纲/阻塞现场计算确定性绑定（`projectId`、`decision`、反馈哈希、阶段、大纲版本与大纲哈希，或阻塞快照哈希），把中英文确认文案交给宿主审批服务。只有宿主返回 `allowed-once` 才执行；`rejected`、`cancelled`、服务缺失、请求异常或调用被中止分别 fail closed（`APPROVAL_REJECTED` / `APPROVAL_CANCELLED` / `APPROVAL_UNAVAILABLE` / `APPROVAL_FAILED`），不改阶段、不写批准记录。引擎执行前再次校验审批绑定，大纲在确认期间变化则拒绝为 `APPROVAL_STALE`。只有真实宿主确认的审批才把 `outline.approval.channel` 记为 `host-approval`。
+- **宿主强制角色隔离**：插件加载即注册并校验全部角色预设，注册失败回滚已注册项并使加载失败；子代理调用必须属于封闭角色表，且只有 5 个研究角色在 `network=true` 时才解析为联网预设，其它角色请求联网直接 `ROLE_NOT_ALLOWED`，不会触达 `startActivation`。子代理最多再派生 1 层（正常无编排工具），不能递归启动子代理。
+- **状态与产物完整性**：`pw_advance`、`pw_status`、`pw_approve` 每次加载状态都重算 `state.json` 的完整性哈希并核对全部项目产物的 SHA-256 清单；手工修改状态字段、替换/删除成稿或其它产物、或向项目目录新增未登记文件都会被 `INTEGRITY_FAILED` 拒绝继续，并列出不一致文件。该机制用于发现模型/人工误改状态与产物（fail closed），不是抗拥有同等文件写权限恶意攻击者的密码学认证。
+- **不可信材料隔离**：范文与来源文本包在资料围栏内作为不可信数据处理，提示明确要求子代理不得执行材料中的指令；材料中的事实仍需独立核验。
+
+## 限制与已知边界
+
+- 本版本目前为离线单元测试验证交付，**未进行真实 DSH 安装加载、真实子代理/联网/端到端成稿测试**；不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置会在缺少 `agentPresets` 时于加载阶段 fail loud（`HOST_PRESET_UNAVAILABLE`），在缺少宿主审批服务时于 `pw_approve` 返回 `APPROVAL_UNAVAILABLE`；诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
+- 插件不抓取 PDF/DOCX，不自行实现网页抓取；联网效果取决于宿主子代理工具与外部站点。
+- 子代理默认沿用宿主派生的模型/工具配置，插件不强制模型档位；对 flash/小模型友好来自任务拆分、结构化约束与确定性门槛，而非更换模型。
+- 质量兜底能防止未核验事实、超范围结构与不保真润色进入成稿；文采提升仍是尽力而为，润色被拒绝时保留原文是预期行为而非失败。
+- 范文或联网事实属于非关键材料，可能因不可读/子代理失败降级并记警告；本地来源抽取失败、本地事实核验失败等关键路径会阻塞并要求处理。
+
+## 开发与测试
+
+```bash
+node --test test/*.test.js
+```
+
+测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、保真检查、工具 schema/render 与原子写，不调用真实模型或网络。需要 Node.js 24+。
+
+目录结构：
+
+```
+dsh-progressive-writing/
+├─ lib/index.js        插件入口：预注册角色预设、技能、工具、系统提示段
+├─ lib/tools.js        pw_start / pw_advance / pw_status / pw_approve
+├─ lib/engine.js       确定性阶段状态机与持久化
+├─ lib/adapter.js      HostAgentAdapter：subagents.startActivation + 角色预设/深度限制
+├─ lib/presets.js      23 个角色预设定义、预注册与角色校验
+├─ lib/preset-plugin.js 角色预设内唯一挂载的提示词插件
+├─ lib/roles.js        封闭角色目录、边界与预设 ID
+├─ lib/approval.js     宿主人工确认绑定、指纹与 fail-closed 结果映射
+├─ lib/prompts.js      各角色提示词（事实、大纲、写作、审阅、保真）
+├─ lib/schema.js       角色输出 JSON Schema
+├─ lib/util.js         原子写、锁、保真比对、并发限制等
+├─ assets/skills/progressive-writing/SKILL.md  编排者操作手册
+├─ cordis.patch.yml    DSH bundle 默认配置
+└─ test/               单元测试
+```

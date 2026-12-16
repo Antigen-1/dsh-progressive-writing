@@ -1,0 +1,59 @@
+{
+  "name": "dsh-progressive-writing",
+  "version": "0.1.0",
+  "description": "Stable, fact-safe progressive writing workflow for small-parameter and flash models in DeepSeek Harness: deterministic stage pipeline driven by fresh structured-output subagents (case study, fact verification, outline review, paragraph writing, consistency and fidelity-gated polish).",
+  "homepage": "https://github.com/Antigen-1/dsh-progressive-writing#readme",
+  "bugs": {
+    "url": "https://github.com/Antigen-1/dsh-progressive-writing/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Antigen-1/dsh-progressive-writing.git"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "writing",
+    "workflow",
+    "subagent",
+    "flash-model"
+  ],
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.3.0-alpha.1 <0.4.0-0"
+  },
+  "files": [
+    "lib",
+    "assets",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-skill": ">=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.3.0-alpha.1 <0.4.0-0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-skill": { "optional": true },
+    "@deepseek-ai/dsh-system-prompt": { "optional": true },
+    "@deepseek-ai/dsh-tools": { "optional": true }
+  },
+  "author": "dsh-progressive-writing contributors"
+}
