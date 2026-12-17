@@ -63,6 +63,7 @@ export function makeFake(overrides = {}) {
   }
 
   const defaults = {
+    assetSelector: () => ({ selections: [] }),
     caseAnalyst: () => ({
       accessible: true,
       genreFeatures: ['先给结论再解释'],

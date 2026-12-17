@@ -22,12 +22,16 @@ const PARENT = { id: 'lead-host-test' }
 const signal = new AbortController().signal
 const exec = (extra = {}) => ({ agent: PARENT, signal, ...extra })
 
-test('closed role catalogue builds 23 eager presets with least-privilege tool composition', () => {
-  assert.equal(ROLE_NAMES.length, 18)
+test('closed role catalogue builds 24 eager presets with least-privilege tool composition', () => {
+  assert.equal(ROLE_NAMES.length, 19)
   assert.equal(NETWORK_ROLES.size, 5)
   const defs = buildRolePresetDefinitions()
-  assert.equal(defs.length, 23)
-  assert.equal(new Set(defs.map((d) => d.id)).size, 23)
+  assert.equal(defs.length, 24)
+  assert.equal(new Set(defs.map((d) => d.id)).size, 24)
+  const selector = defs.find((d) => d.id === presetIdFor('assetSelector'))
+  assert.ok(selector)
+  assert.equal(selector.plugins.length, 1)
+  assert.equal(NETWORK_ROLES.has('assetSelector'), false)
   for (const role of ROLE_NAMES) {
     const offline = defs.find((d) => d.id === presetIdFor(role))
     assert.ok(offline, `offline preset for ${role}`)
@@ -69,11 +73,11 @@ test('registerRolePresets refuses missing services and rolls back a broken mount
     resolve(id) { return live.get(id) ? { id, broken: null } : null },
   }
   const registered = await registerRolePresets({ get: (name) => (name === 'agentPresets' ? healthy : undefined) })
-  assert.equal(registered.ids.length, 23)
-  assert.equal(live.size, 23)
+  assert.equal(registered.ids.length, 24)
+  assert.equal(live.size, 24)
   await registered.dispose()
   assert.equal(live.size, 0)
-  assert.equal(removed.length, 23)
+  assert.equal(removed.length, 24)
 
   const brokenRemoved = []
   let count = 0
@@ -304,7 +308,7 @@ test('plugin apply eagerly registers presets, disposes them, and fails loud with
     effect: (fn) => effects.push(fn),
   }
   await apply(ctx, {})
-  assert.equal(live.size, 23)
+  assert.equal(live.size, 24)
   assert.equal(skills.length, 1)
   assert.equal(skills[0].name, 'progressive-writing')
   assert.equal(tools.length, 9)
@@ -313,7 +317,7 @@ test('plugin apply eagerly registers presets, disposes them, and fails loud with
   const disposer = effects[0]()
   await disposer()
   assert.equal(live.size, 0)
-  assert.equal(removed.length, 23)
+  assert.equal(removed.length, 24)
 
   const missing = { get: () => undefined, tools: { register: () => { throw new Error('must not register tools') } }, skills: { register: () => { throw new Error('must not register skill') } }, systemPrompt: { section: () => { throw new Error('must not register section') } } }
   await assert.rejects(apply(missing, {}), (e) => e.code === 'HOST_PRESET_UNAVAILABLE')

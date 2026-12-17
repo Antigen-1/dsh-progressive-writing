@@ -2,7 +2,7 @@
 
 面向 **DeepSeek Harness（DSH）** 的渐进式写作工作流插件，为 flash / 小参数模型设计：把一篇长文拆成确定性阶段，每一步只交给独立子代理一件结构化的小任务，并用自动校验、独立审阅和保真复核兜底。**先保证稳定与准确，再谈风格与措辞。**
 
-> 版本：0.4.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
+> 版本：0.5.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
 
 ## 工作流
 
@@ -17,7 +17,7 @@
 
 任何阶段超过重试上限或遇到环境/材料问题进入 `blocked`，保留现场，由用户决定 `retry`。
 
-`pw_start` 还可以引用资产库中已发布的大纲模板（`outlineTemplates`）、已分析范文案例（`caseLibrary`）与微调示例（`microExamples`）：启动时按引用解析并固化精确版本快照（ID、版本、内容哈希、全文），后续升级或删除不影响已启动项目。模板只提供结构与写法参考，不充当事实来源；库案例直接复用已保存的离线分析，不重新抓取；微调示例只按适用阶段注入逐段写作、逐段润色或收尾衔接提示词，作为“小段落怎样改得更好”的表达手法参考，不进入审阅/事实核验角色，也不充当事实来源。资产库是可选增强，不改变上面的主流程与安全闸门。
+`pw_start` 还可以引用资产库中已发布的大纲模板（`outlineTemplates`）、已分析范文案例（`caseLibrary`）与微调示例（`microExamples`）：启动时按引用解析并固化精确版本快照（ID、版本、内容哈希、全文），后续升级或删除不影响已启动项目。模板只提供结构与写法参考，不充当事实来源；库案例直接复用已保存的离线分析，不重新抓取；微调示例只按适用阶段注入逐段写作、逐段润色或收尾衔接提示词，作为“小段落怎样改得更好”的表达手法参考，不进入审阅/事实核验角色，也不充当事实来源。**0.5.0 起自动资产选择默认开启**：即使不显式引用，也会由独立离线 `assetSelector` 从已发布资产中按预算挑选少量最相关的模板、案例和分阶段微调示例（见下文“自动资产选择”）；显式引用永远优先。资产库是可选增强，不改变上面的主流程与安全闸门。
 
 | 阶段 | 做什么 | 谁来做 |
 |---|---|---|
@@ -31,15 +31,15 @@
 | `polish` | 只改风格措辞。逐段先过确定性保真比对，再由独立保真复核判断语义/极性/条件/确定性是否保持；不通过拒绝候选稿并重试，连续失败则保留润色前原文并记警告。`stages` 含 `polish` 的微调示例会随风格指南提供，但不改变保真红线 | `polisher` → `fidelityGuard` |
 | `final_smooth` / `final_verify` | 收尾衔接子代理做整篇衔接微调（可参考 `stages` 含 `smooth` 的微调示例），每个替换稿同样逐个过机械+独立保真复核；整批替换原子采纳——任何一处被拒绝，其余通过的替换也一并撤回并记录 `withheld`，避免只落半套联动修改（子代理失败则跳过并记警告）；最后逐段对照定稿基线校验并写出 `final.md`、`report.json`，其中 `finalSource` 按最终实际文本标注（收尾改动被采纳的段落记为 `polished`） | `finalSmoother`、`fidelityGuard` + 引擎 |
 
-所有子代理都是通过宿主 `subagents.startActivation` 启动的**独立子代理**（默认 provider 为 `spawn`），每次角色调用不继承前一个角色的对话上下文；跨角色只传显式整理后的结构化输入（如摘要、事实表）。默认由宿主按角色隔离：插件加载时预注册 23 个只用于内部子代理的角色预设（18 个离线角色 + 5 个可联网研究角色的联网变体），每次调用显式传 `agentPreset` 与 `maxDepth: 1`。离线角色预设只挂角色提示词插件，**没有文件、Shell、编排或用户工具**；5 个研究角色的联网变体才额外挂宿主的 `@deepseek-ai/dsh-tool-web`，不挂其它工具。宿主网页工具默认同时开启搜索与抓取，因此插件显式收窄：`caseScout`、`factResearcher` 两个发现角色可 `web_search` + `web_fetch`；`caseAnalyst`、`factExtractor`、`factVerifier` 三个阅读角色为 `search: false, fetch: true`，只能抓取给定 URL，不能另搜材料。只有项目策略允许该调用联网时才选择联网预设；其它角色请求联网直接拒绝。插件不自行切换模型；子代理沿用宿主派生的模型。
+所有子代理都是通过宿主 `subagents.startActivation` 启动的**独立子代理**（默认 provider 为 `spawn`），每次角色调用不继承前一个角色的对话上下文；跨角色只传显式整理后的结构化输入（如摘要、事实表）。默认由宿主按角色隔离：插件加载时预注册 24 个只用于内部子代理的角色预设（19 个离线角色 + 5 个可联网研究角色的联网变体），每次调用显式传 `agentPreset` 与 `maxDepth: 1`。离线角色预设只挂角色提示词插件，**没有文件、Shell、编排或用户工具**；5 个研究角色的联网变体才额外挂宿主的 `@deepseek-ai/dsh-tool-web`，不挂其它工具。宿主网页工具默认同时开启搜索与抓取，因此插件显式收窄：`caseScout`、`factResearcher` 两个发现角色可 `web_search` + `web_fetch`；`caseAnalyst`、`factExtractor`、`factVerifier` 三个阅读角色为 `search: false, fetch: true`，只能抓取给定 URL，不能另搜材料。`assetSelector` 是纯离线角色，不联网、无工具。只有项目策略允许该调用联网时才选择联网预设；其它角色请求联网直接拒绝。插件不自行切换模型；子代理沿用宿主派生的模型。
 
 ## 工具
 
-插件注册 9 个模型工具（4 个工作流工具 + 5 个资产库工具）、1 个技能（`progressive-writing`）、一段简短系统提示，以及 23 个内部角色预设；另附离线资产库 CLI `dsh-pw-assets`。
+插件注册 9 个模型工具（4 个工作流工具 + 5 个资产库工具）、1 个技能（`progressive-writing`）、一段简短系统提示，以及 24 个内部角色预设；另附离线资产库 CLI `dsh-pw-assets`。
 
 | 工具 | 作用 | 主要参数 |
 |---|---|---|
-| `pw_start` | 在当前工作区创建写作项目，读取本地材料，进入 `cases` | 必填 `topic`、`genre`；可选 `audience`、`purpose`、`language`（默认中文）、`targetWords`、`requirements[]`、`prohibitions[]`、`styleGuide`、`sources[]`、`cases[]`、`outlineTemplates[]`、`caseLibrary[]`、`microExamples[]`、`researchEnabled`、`caseFetchEnabled`。大纲审批要求只能由插件配置的 `requireOutlineApproval` 控制，不能由工具参数覆盖 |
+| `pw_start` | 在当前工作区创建写作项目，读取本地材料，默认同时冻结自动资产池，进入 `cases` | 必填 `topic`、`genre`；可选 `audience`、`purpose`、`language`（默认中文）、`targetWords`、`requirements[]`、`prohibitions[]`、`styleGuide`、`sources[]`、`cases[]`、`outlineTemplates[]`、`caseLibrary[]`、`microExamples[]`、`researchEnabled`、`caseFetchEnabled`、`autoAssetSelection`（覆盖插件配置；`false` 则本项目完全手动，仅用显式资产与内置回退）。大纲审批要求只能由插件配置的 `requireOutlineApproval` 控制，不能由工具参数覆盖 |
 | `pw_advance` | 推进一步（一个阶段动作，内部可包含多个独立子代理调用并等待其完成）；到达 `awaiting_outline_approval`、`completed` 或 `blocked` 停止 | 可选 `projectId`（同工作区默认最近活跃项目） |
 | `pw_status` | 只读查看阶段、进度、警告、待审大纲、阻塞原因或完成结果；不调用子代理、不改状态 | 可选 `projectId` |
 | `pw_approve` | 人工闸门：`approve` 批准大纲进入写作；`revise` + `feedback` 要求改大纲；`retry` 在 `blocked` 后按 `returnPhase` 恢复并重置受限预算。默认先经宿主 `approval` 服务向用户展示决定与绑定指纹，只有返回 `allowed-once` 才执行 | `decision`、`feedback`、可选 `projectId` |
@@ -78,6 +78,18 @@
 - **资产包**：`pw_asset_pack({action:"pack"})` 把某作用域内选中的已发布版本打成确定性的 `.pwpack.tgz`（相同输入产生相同字节）；`verify` 完整校验归档安全路径、清单与内容哈希；`import` 只接受通过完整校验的包，对已有相同内容幂等跳过，对仅能前缀兼容的历史做一致性检查，冲突整体回滚。包只包含已发布版本，永不包含草稿。
 - **离线 CLI**：`dsh-pw-assets write|register|update|list|pack|verify|import` 调用与工具相同的确定性函数，不调用模型；例如 `dsh-pw-assets write local template argue --file template.json`、`dsh-pw-assets register local template argue --draft-hash <hash>`、`dsh-pw-assets list`、`dsh-pw-assets pack local --name my-kit`、`dsh-pw-assets verify .progressive-writing/packages/my-kit.pwpack.tgz`、`dsh-pw-assets import global <file>`。通用选项 `--cwd <dir>`、`--state-dir <relative>`、`--global-dir <abs>`、`--json`；`PW_GLOBAL_LIBRARY_DIR` 可覆盖全局库目录。CLI 写入草稿同样需要显式注册/更新才会发布。
 
+### 自动资产选择（0.5.0，默认开启）
+
+- **开关**：插件配置 `autoAssetSelection` 默认 `true`；`pw_start.autoAssetSelection` 可按项目覆盖。设为 `false` 时启动不建池、不调用选择员，行为与旧版手动模式一致（仅显式引用与内置回退）；≤0.4 的旧项目状态没有自动选择字段，也保持手动行为。
+- **启动时冻结快照**：`pw_start` 自动扫描 `local` 与 `global` 两个库中**最新已发布且完整性校验通过**的资产，写入项目内 `asset-pool.json`（池满、损坏或截断只记 `warnings` 并跳过；草稿永不入池；用户已显式引用的 `scope:id` 不重复入池；没有可读分析的范文案例被跳过；单个完整性失败的资产被跳过并记警告）。之后运行只读项目内快照，不读取库的最新版本；`asset-pool.json` 纳入项目完整性校验，被篡改或删除会导致后续调用 `INTEGRITY_FAILED`。初始化过程中出现意外异常时，该项目自动降级为手动模式并记录警告，写作主流程继续。
+- **池预算**：模板 ≤8、范文案例 ≤8、微调示例 ≤16；冻结快照文件 `asset-pool.json` 的紧凑 JSON 总长度（`JSON.stringify(pool).length`，含元数据、计数与截断警告）≤200000 字符。候选按 `scope/kind/id` ASCII 升序排序，只在条目边界接纳或截断，超限数量写入警告；构建器会回读序列化长度并逐条回退直至整体不超限。
+- **选择员只读精简目录卡**：每次选择调用独立离线子代理 `assetSelector`（无工具、不联网，不继承其他角色对话），输入仅含任务简报、选择背景（阶段、当前段落与第几次尝试、上次未通过的问题、用户反馈）与当前类型的目录卡；每张卡以 `[scope:id@version]` 开头，模板/案例卡 ≤600 字符、微调示例卡 ≤500 字符，单次目录 ≤8000 字符，超出时在条目边界截断并记警告。选择员**看不到资产全文**，只返回目录中已有的引用、简短理由（≤240 字符），数量不超过本次名额；输出经严格 schema 与语义校验（引用必须在本次目录中、类型与微调阶段匹配、不得重复、理由非空），不合格按 `maxSubagentRetries` 重试。资产正文只在被选中后按既定角色边界注入对应写作角色（模板给大纲拟定/审阅/修订；案例只给风格指南；微调示例仅给匹配的表达阶段），选择员自身不接触正文。
+- **预算公式与显式优先**：自动名额只填充显式引用之外的剩余空间——案例 `min(2, 8 − 显式本地范文展开数 − 显式库案例数)`；模板 `min(2, 3 − 显式模板数)`；每个表达阶段（`writing`/`polish`/`smooth`）的微调示例 `min(2, 4 − 显式同阶段微调示例数)`。显式资产永远优先且不被替换；自动资产与显式资产在提示中并存，但自动选择不改变事实闸门、审阅与保真标准。
+- **选择时机与复用**：范文案例在 `cases` 阶段开始时选择一次，选中的库案例直接复用已保存的离线分析（不会为自动案例额外调用 `caseScout` 或 `caseAnalyst`）；大纲模板在 `outline_draft` 前选择一次，`outline_review`/`outline_revise` 复用同一批已冻结选择，不在审阅或修订时重选；`writing` 与 `polish` 每次段落尝试各选择一次（带入当前段落、尝试次数与上次失败问题），`final_smooth` 选择一次。微调示例的选择以「阶段 + 阶段名 + 段落 + 尝试序号」为目标键：只有实际使用它的写作者/润色员/收尾员调用成功后，选择才提交到 `state.assetSelections` 并标记已完成；此后同一尝试内的后续步骤（如独立审阅失败后从阻塞恢复重跑）复用这批微调示例，不再调用选择员，也不会重复记账。若写作调用失败或被中止，该尝试不提交选择，下一次（新的尝试序号）会重新选择，不会把未使用的示例计入审计或永久占用名额，也不会在重试后出现重复记录。同一阶段内用户 `retry` 不会重复消耗范文/模板选择名额。
+- **降级与失败**：选择员输出持续非法、子代理失败或选择超时等只影响该目标的自动资产：该项目在该阶段/目标不注入自动资产，写入 `warnings` 与 `state.assetSelectionWarnings`（含类型、阶段、段落、尝试次数、错误码、原因、时间），并记录 `asset_selection_degraded`；显式资产、已有库案例或内置体裁回退照常工作，工作流可正常走到 `completed`。选择调用受 `assetSelectionTimeoutMs`（默认 120000 毫秒）约束，超时返回 `SELECTION_TIMEOUT` 并立即降级、不重试；外部取消优先于超时并照常返回 `ABORTED`。环境不可用/配置错误等致命错误仍按原工作流规则处理。
+- **审计字段**：`state.json` 保存 `assetPool` 摘要与 `assetSelections.{templates,cases,microExamples}` 记录（`source:"auto"`、类型、`ref`、`scope`、`id`、`version`、`hash`、`reason`、`phase`、`stage`、`unitId`、`attemptNo`、时间，自动微调记录另含 `targetKey`）；工具返回（含 `blocked` 与 `aborted` 失败态）只附带精简 `assetSelection`（`enabled`、池计数/截断/警告、已选模板与案例、`microSelectionsTotal` 与最近 4 条微调选择、`degradedWarnings` 数量）；`report.json` 写入 `assetsUsed` 与 `assetSelections`（显式与自动选择记录、`degraded` 明细）；`run-log.jsonl` 记录 `asset_pool_built`、`asset_selection_requested`、`asset_selected`、`asset_selection_reused`、`asset_selection_degraded`、`asset_selection_skipped`、`asset_catalog_truncated`、`subagent_timeout`、`project_started` 等事件。
+- **隐私边界**：只有被选中资产的正文会进入对应写作角色提示词；选择员只看到截断后的目录卡摘要；`pw_status`/`pw_advance` 的返回不含资产正文，报告与状态也不保存正文副本（池文件本身含已冻结的已发布资产正文快照，属于项目状态目录，不应对外分享）。
+
 ## 安装与配置
 
 本包是带 `cordis.patch.yml` 的 DSH 插件 bundle（`package.json` 的 `dsh.bundle.patch`）。在 DSH 插件管理中从本地路径安装/启用本目录即可；安装后新开会话生效。本仓库未假定已经安装。
@@ -90,9 +102,11 @@
 | `subagentProvider` | `spawn` | 宿主 `subagents` 服务中已注册的 provider 名称 |
 | `requireOutlineApproval` | `true` | 大纲双审阅通过后是否等待用户批准 |
 | `hostApproval` | `true` | `pw_approve` 必须经宿主 `approval.request` 确认为 `allowed-once` 才改状态；宿主无审批服务时返回 `APPROVAL_UNAVAILABLE`，不会静默放行。仅诊断/自定义宿主可设 `false` 退回工具参数直接审批 |
-| `hostRolePresets` | `true` | 加载时向宿主 `agentPresets` 注册并使用 23 个角色隔离预设；注册失败或预设挂载损坏立即抛 `HOST_PRESET_*` 并回滚，不启动未隔离子代理。仅旧宿主诊断可设 `false` |
+| `hostRolePresets` | `true` | 加载时向宿主 `agentPresets` 注册并使用 24 个角色隔离预设；注册失败或预设挂载损坏立即抛 `HOST_PRESET_*` 并回滚，不启动未隔离子代理。仅旧宿主诊断可设 `false` |
 | `researchEnabled` | `true` | 允许联网补充事实研究与读取 URL 来源 |
 | `caseFetchEnabled` | `true` | 允许联网抓取/检索范文 |
+| `autoAssetSelection` | `true` | 启动时构建自动资产池，并由独立离线 `assetSelector` 子代理选择模板、范文案例与分阶段微调示例；`false` 为完全手动模式（仅显式引用与内置回退），旧项目按手动兼容 |
+| `assetSelectionTimeoutMs` | `120000` | 单次自动资产选择子代理调用的超时（毫秒，范围 1000–600000）；超时只降级该目标的自动选择并记录 `SELECTION_TIMEOUT`，不重试、不阻塞写作 |
 | `maxOutlineRounds` | `5` | 大纲最多修订次数（0–10） |
 | `maxUnitRepairs` | `3` | 单段写作最多修复次数（0–10；即最多尝试 1+该值 次） |
 | `maxConsistencyRounds` | `4` | 全文一致性最多修订次数（0–10） |
@@ -126,8 +140,9 @@
 | `polish-log.jsonl`、`run-log.jsonl` | 润色/收尾每个候选的采纳或拒绝记录；子代理调用与阶段日志 |
 | `final.md`、`report.json` | 最终成稿（Markdown）与验收报告（字数、逐段状态、一致性/润色统计、警告） |
 | `state.json`、`state.lock` | 可恢复状态与项目级互斥锁 |
+| `asset-pool.json` | 0.5.0 自动资产池的冻结快照（仅最新已发布资产；含完整资产正文，属项目状态目录文件，不应对外分享）；纳入项目完整性校验，被修改或删除会使后续调用 `INTEGRITY_FAILED` |
 
-`state.json` 内的 `integrity` 保存权威状态的 SHA-256 与项目产物的 SHA-256 清单（`state.json`、锁文件、运行日志除外）。
+`state.json` 内的 `integrity` 保存权威状态的 SHA-256 与项目产物的 SHA-256 清单（`state.json`、锁文件、运行日志除外；`asset-pool.json` 在项目启用自动资产池时进入清单）。`state.json` 还保存 `assetPool` 摘要与 `assetSelections`（显式与自动选择的模板/案例/分阶段微调记录）用于审计与恢复。
 
 资产库位于工作区 `<stateDir>/library/`（local）与 `globalLibraryDir`（global）：`registry.json` 记录已发布资产及每个版本的哈希与元数据，`templates/`、`cases/`、`micro-examples/` 保存不可变版本文件，`drafts/` 保存未发布草稿，`packages/` 保存默认资产包输出。库文件同样带完整性哈希；草稿或已发布文件、注册表被外部篡改时返回 `ASSET_INTEGRITY_FAILED` 或列表中标为失败，不静默采信。
 
@@ -149,10 +164,11 @@
 - **不可信材料隔离**：范文与来源文本包在资料围栏内作为不可信数据处理，提示明确要求子代理不得执行材料中的指令；材料中的事实仍需独立核验。
 - **微调示例的受控注入**：微调示例属于作者提供的不可信参考文本，仅在 `writing` / `polish` / `smooth` 三个表达改写阶段且阶段匹配时注入；所有字段做标记转义，无法闭合提示词结构或伪造其他区块。它们不进入任何审阅、事实核验或保真复核提示词，不参与事实表与机械保真比对，因此不会放宽准确性、保真与人工审批闸门；最终 `report.json` 的 `assetsUsed.microExamples` 记录实际固化的示例引用、版本、哈希与适用阶段。
 - **资产库完整性**：草稿/版本/注册表/资产包均做确定性哈希与结构校验；写入带文件锁与乐观并发检查；草稿与已发布版本分离，未注册草稿不会被工作流引用或进入资产包；跨作用域引用必须显式或有唯一匹配；自动范文分析只走离线隔离角色且失败不落盘。
+- **自动资产选择的隔离与降级**：`assetSelector` 是独立离线子代理，只收到任务简报、选择背景与预算受限的目录卡摘要（每张模板/案例卡 ≤600 字符、微调卡 ≤500 字符，单次目录 ≤8000 字符），看不到资产全文；输出必须引用本次目录中的条目且不超过名额，经严格 schema 与语义校验并按 `maxSubagentRetries` 重试。选择员失败或输出持续非法只降级该目标的自动资产并写入 `warnings`/`assetSelectionWarnings` 与运行日志，不影响显式资产、事实闸门、审阅与最终验收；池化、冻结快照与旧项目兼容见上文“自动资产选择”。
 
 ## 限制与已知边界
 
-- v0.2.0 已在真实 DSH 进程中安装加载，并通过真实子代理/模型/宿主审批跑通一次完整端到端成稿（大纲审批 → 逐段写作 → 一致性检查 → 润色 → 收尾 → 最终验收）。v0.3.0 的修订阈值、预算与警告持久化改动由离线回归测试验证；v0.4.0 的微调示例资产与受控注入由离线回归测试验证，尚未重新运行真实模型端到端；不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置会在缺少 `agentPresets` 时于加载阶段 fail loud（`HOST_PRESET_UNAVAILABLE`），在缺少宿主审批服务时于 `pw_approve` 返回 `APPROVAL_UNAVAILABLE`；诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
+- v0.2.0 已在真实 DSH 进程中安装加载，并通过真实子代理/模型/宿主审批跑通一次完整端到端成稿（大纲审批 → 逐段写作 → 一致性检查 → 润色 → 收尾 → 最终验收）。v0.3.0 的修订阈值、预算与警告持久化改动由离线回归测试验证；v0.4.0 的微调示例资产与受控注入由离线回归测试验证；v0.5.0 的自动资产选择、冻结池、降级与完整性由离线回归测试验证。v0.3.0–v0.5.0 均尚未重新运行真实模型端到端；不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置会在缺少 `agentPresets` 时于加载阶段 fail loud（`HOST_PRESET_UNAVAILABLE`），在缺少宿主审批服务时于 `pw_approve` 返回 `APPROVAL_UNAVAILABLE`；诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
 - 插件不抓取 PDF/DOCX，不自行实现网页抓取；联网效果取决于宿主子代理工具与外部站点。
 - 子代理默认沿用宿主派生的模型/工具配置，插件不强制模型档位；对 flash/小模型友好来自任务拆分、结构化约束与确定性门槛，而非更换模型。
 - 质量兜底能防止未核验事实、超范围结构与不保真润色进入成稿；文采提升仍是尽力而为，润色被拒绝时保留原文是预期行为而非失败。
@@ -165,7 +181,7 @@
 node --test test/*.test.js
 ```
 
-测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、修订阈值与修订预算、警告完整落盘、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返、微调示例的规范化与受控阶段注入、旧库兼容与 CLI 退出码；不调用真实模型或网络。需要 Node.js 24+。
+测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、修订阈值与修订预算、警告完整落盘、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返、微调示例的规范化与受控阶段注入、旧库兼容与 CLI 退出码；v0.5.0 新增覆盖自动资产池构建与冻结、目录卡与输出校验、案例/模板选择复用、writing/polish 每次尝试选择与名额公式、最终收尾选择、子代理失败降级、池截断与完整性校验、项目级开关与旧项目兼容。全量 **106** 项离线测试通过；不调用真实模型或网络。需要 Node.js 24+。
 
 目录结构：
 
@@ -175,10 +191,11 @@ dsh-progressive-writing/
 ├─ lib/tools.js        4 个工作流工具 + 5 个资产库工具的组装与渲染
 ├─ lib/asset-tools.js  资产库工具实现（草稿、自动案例分析、列表、打包/校验/导入）
 ├─ lib/assets.js       资产规范化、哈希、版本注册表、锁、资产包与引用解析
+├─ lib/asset-pool.js   自动资产池：库扫描冻结、目录卡摘要与选择结果校验
 ├─ bin/dsh-pw-assets.js 离线资产库 CLI
 ├─ lib/engine.js       确定性阶段状态机与持久化
 ├─ lib/adapter.js      HostAgentAdapter：subagents.startActivation + 角色预设/深度限制
-├─ lib/presets.js      23 个角色预设定义、预注册与角色校验
+├─ lib/presets.js      24 个角色预设定义、预注册与角色校验
 ├─ lib/preset-plugin.js 角色预设内唯一挂载的提示词插件
 ├─ lib/roles.js        封闭角色目录、边界与预设 ID
 ├─ lib/approval.js     宿主人工确认绑定、指纹与 fail-closed 结果映射

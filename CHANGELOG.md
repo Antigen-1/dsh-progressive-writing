@@ -2,6 +2,30 @@
 
 本项目的显著变更记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.0] - 2026-12-17
+
+### 新增
+
+- 默认开启的**自动资产选择**（插件配置 `autoAssetSelection`，默认 `true`；`pw_start` 可按项目覆盖）。启动时把 local/global 两个资产库中**最新已发布且完整性校验通过**的大纲模板、范文案例和微调示例冻结成项目内 `asset-pool.json` 快照；草稿永不入池，用户显式引用的资产不重复入池；损坏的库或资产被跳过并记警告，不会阻塞写作。
+- 确定性的池与目录卡预算：池内模板 ≤8、案例 ≤8、微调示例 ≤16，快照总字符 ≤200000；选择员每次只看到当前类型的精简目录卡（模板/案例 ≤600 字符、微调示例 ≤500 字符，单次目录 ≤8000 字符），候选按 `scope/kind/id` 排序并在条目边界截断，截断与降级写入 `warnings`。选择员是新增的独立离线角色 `assetSelector`（无工具、不联网），只读任务简报、选择背景（阶段/段落/尝试次数/上次未通过问题/用户反馈）与目录卡，不读资产全文；输出必须是目录中存在的引用且数量不超过本次名额，理由非空，否则按 `maxSubagentRetries` 重试。
+- 分阶段自动选择与显式资产优先：范文案例在 `cases` 阶段一次性选择并在风格指南构建时复用库内已验证分析（不再额外 `caseScout`/`caseAnalyst` 调用）；大纲模板在 `outline_draft` 前一次性选择，审阅与修订复用同一批模板不再重选；写作/逐段润色每次尝试各选择一次（带上本段与上次失败问题），全文收尾在 `final_smooth` 选择一次。自动名额只填充显式引用之外的剩余预算：案例 ≤min(2, 8−显式)、模板 ≤min(2, 3−显式)、每个表达阶段微调示例 ≤min(2, 4−显式同阶段数)；显式资产永远优先且不被替换。自动选择的模板/案例/微调示例仍按既有角色边界注入（微调示例仅进入匹配的表达阶段），不进入事实来源或审阅/核验角色；选择员失败时自动降级为该目标不注入自动资产并写入 `assetSelectionWarnings`，显式资产与内置回退照常工作。
+- 角色目录新增 1 个离线角色：现为 24 个宿主强制预设（19 个离线 + 5 个联网研究变体）。`report.json` 新增 `assetSelections`（显式来源、自动选择记录、失败降级）与 `assetsUsed` 快照；`state.json` 保存自动选择记录，`run-log.jsonl` 记录 `asset_pool_built`、`asset_selection_requested`、`asset_selected`、`asset_selection_reused`、`asset_selection_degraded`、`asset_selection_skipped`、`asset_catalog_truncated`、`subagent_timeout` 等事件；工具返回只含精简 `assetSelection` 摘要，不含资产正文。旧项目（≤0.4）没有这些字段时保持原输出与手动行为。
+
+### 修复
+
+- 修复无可用范文而退回内置体裁模板时 `synthesizeGuide` 访问不存在的 `template.genreFeatures` 导致 `TypeError` 的隐藏缺陷：缺少对应字段时用该体裁模板的 `structureMoves` 兜底，`guide.source` 为 `builtin-genre-template`。
+- `pw_start` 的自动资产池构建中跳过单个完整性失败的已发布资产并记录警告（原先仅跳过损坏库）；`renderResult` 正确汇总截断后的微调示例总数并提示查看项目 `warnings`。
+- 修复自动微调示例在写作调用失败后仍被提前计入选择记录的问题：现在仅在消费者调用成功后提交选择，同一尝试内的重试/恢复复用已提交选择，不重复调用选择员或重复记账。修正 `SELECTION_TIMEOUT` 从未生效的问题：选择员调用受 `assetSelectionTimeoutMs` 限制，超时立即降级且外部取消仍优先。
+- 资产池预算改为按实际持久化的紧凑 JSON 总长度计算（池元数据、计数与告警也计入），超出时从尾部逐条回退，保证 `JSON.stringify(pool).length ≤ 200000`；`blocked`/`aborted` 失败态响应也附带精简 `assetSelection` 摘要；资产选择理由上限与校验提示统一为 240 字符；`asset_selection_skipped` 的池初始化失败原因不再误标为 `autoAssetSelection=false`。
+
+### 文档与验证
+
+- 更新 README、技能操作手册、插件默认配置与描述，补充自动资产选择开关、预算、冻结快照、选择记录、降级与隐私边界。
+- 新增 `test/v050.test.js` 与 `test/v050-fixes.test.js` 补充回归：资产池过滤/上限/真实序列化长度截断/跳过坏资产，损坏库降级，目录卡截断与选择校验，两阶段模板与分阶段微调自动选择全流程，模板选择在审阅/修订中复用，非法选择重试耗尽降级，选择超时只降级一次且不重试，外部取消不提交未完成的微调选择且恢复后每个写作单元仅提交一次，池初始化异常降级为手动模式并留痕，关闭自动/旧项目手动行为，池快照完整性防篡改；本次全量 109 项测试通过。
+- v0.5.0 仅完成离线回归测试，未运行真实模型端到端；未提交、未推送、未发布 npm、未重新安装到 desktop profile。
+
+[0.5.0]: https://github.com/Antigen-1/dsh-progressive-writing/releases/tag/v0.5.0
+
 ## [0.4.0] - 2026-12-16
 
 ### 新增
