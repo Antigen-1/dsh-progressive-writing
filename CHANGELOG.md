@@ -2,6 +2,22 @@
 
 本项目的显著变更记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.1] - 2026-12-18
+
+### 修复
+
+- **按宿主生命周期加载角色预设，消除 Cordis 自锁**：`agentPresets` 从插件硬依赖改为可选条件服务。基础能力（9 个工具、1 个技能、系统提示段）先完成加载；24 个隔离角色预设在 `ctx.inject(['agentPresets'], …)` 创建的条件子 fiber 中注册，父 `apply()` 不再等待角色解析，因此不会与等待本插件加载完成的 Host Loader 互相阻塞。`hostRolePresets=false` 时完全不创建该子 fiber；`agentPresets` 缺失或晚到时基础能力照常可用，服务下线时已注册预设自动回滚。
+- **异步激活期间保持隔离 fail-closed**：角色预设注册失败、挂载损坏或服务被移除时记录 `HOST_PRESET_*` 错误并回滚已注册项；在隔离预设真正激活之前，适配器以 `HOST_PRESET_UNAVAILABLE` 拒绝一切角色子代理调用，不会触达 `subagents.startActivation`，避免异步窗口内启动未隔离子代理。
+- **移除 Cordis 原始服务属性回退读取**：审批、角色预设、工作目录与子代理适配器只通过可注入感知的 `ctx.get(...)` 查询服务。真实 Cordis 上下文缺失这些服务时不再因原始属性访问抛依赖注入错误，而是返回稳定的 `APPROVAL_UNAVAILABLE` / `HOST_PRESET_UNAVAILABLE` / `WORKDIR_UNAVAILABLE` / `SUBAGENTS_UNAVAILABLE`（宿主审批映射为 `APPROVAL_UNAVAILABLE`）；`ctx.get` 返回 `undefined` 也不会再被 `?? ctx.approval` 之类的回退绕过。
+
+### 文档与验证
+
+- README、技能操作手册与配置说明同步为“基础能力先加载、角色预设在可选服务就绪后激活、调用角色前必须已就绪”；版本号升至 0.5.1。
+- 新增 `test/cordis.test.js` 真实 Cordis 生命周期回归（找不到框架时跳过，可用 `DSH_CORDIS_PATH` 指向 `@deepseek-ai/cordis/lib/index.js`）：缺少 `agentPresets` 时插件仍 ACTIVE 且基础能力只注册一次；服务晚到自动注册 24 个预设、服务移除自动全部卸载；模拟 `resolve()` 等待父 fiber（真实 Host Loader 自锁条件）仍能完成激活；真实 Cordis 上下文下缺失审批/工作目录服务返回稳定错误码而非 DI 异常。`test/host.test.js` 补充回滚、卸载竞态、旧 disposer 不覆盖新激活状态，以及预设未就绪时适配器 fail-closed 的用例。
+- 全量 **115** 项离线测试通过（含真实 Cordis 生命周期测试），未调用真实模型或外部网络。本版本未在真实 DSH GUI 中重新安装，也未重新运行真实模型端到端。
+
+[0.5.1]: https://github.com/Antigen-1/dsh-progressive-writing/releases/tag/v0.5.1
+
 ## [0.5.0] - 2026-12-17
 
 ### 新增

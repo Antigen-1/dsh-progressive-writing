@@ -2,7 +2,7 @@
 
 面向 **DeepSeek Harness（DSH）** 的渐进式写作工作流插件，为 flash / 小参数模型设计：把一篇长文拆成确定性阶段，每一步只交给独立子代理一件结构化的小任务，并用自动校验、独立审阅和保真复核兜底。**先保证稳定与准确，再谈风格与措辞。**
 
-> 版本：0.5.0 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
+> 版本：0.5.1 · 协议：MIT · 运行环境：DSH 0.3.x、Node.js ≥ 24
 
 ## 工作流
 
@@ -31,11 +31,11 @@
 | `polish` | 只改风格措辞。逐段先过确定性保真比对，再由独立保真复核判断语义/极性/条件/确定性是否保持；不通过拒绝候选稿并重试，连续失败则保留润色前原文并记警告。`stages` 含 `polish` 的微调示例会随风格指南提供，但不改变保真红线 | `polisher` → `fidelityGuard` |
 | `final_smooth` / `final_verify` | 收尾衔接子代理做整篇衔接微调（可参考 `stages` 含 `smooth` 的微调示例），每个替换稿同样逐个过机械+独立保真复核；整批替换原子采纳——任何一处被拒绝，其余通过的替换也一并撤回并记录 `withheld`，避免只落半套联动修改（子代理失败则跳过并记警告）；最后逐段对照定稿基线校验并写出 `final.md`、`report.json`，其中 `finalSource` 按最终实际文本标注（收尾改动被采纳的段落记为 `polished`） | `finalSmoother`、`fidelityGuard` + 引擎 |
 
-所有子代理都是通过宿主 `subagents.startActivation` 启动的**独立子代理**（默认 provider 为 `spawn`），每次角色调用不继承前一个角色的对话上下文；跨角色只传显式整理后的结构化输入（如摘要、事实表）。默认由宿主按角色隔离：插件加载时预注册 24 个只用于内部子代理的角色预设（19 个离线角色 + 5 个可联网研究角色的联网变体），每次调用显式传 `agentPreset` 与 `maxDepth: 1`。离线角色预设只挂角色提示词插件，**没有文件、Shell、编排或用户工具**；5 个研究角色的联网变体才额外挂宿主的 `@deepseek-ai/dsh-tool-web`，不挂其它工具。宿主网页工具默认同时开启搜索与抓取，因此插件显式收窄：`caseScout`、`factResearcher` 两个发现角色可 `web_search` + `web_fetch`；`caseAnalyst`、`factExtractor`、`factVerifier` 三个阅读角色为 `search: false, fetch: true`，只能抓取给定 URL，不能另搜材料。`assetSelector` 是纯离线角色，不联网、无工具。只有项目策略允许该调用联网时才选择联网预设；其它角色请求联网直接拒绝。插件不自行切换模型；子代理沿用宿主派生的模型。
+所有子代理都是通过宿主 `subagents.startActivation` 启动的**独立子代理**（默认 provider 为 `spawn`），每次角色调用不继承前一个角色的对话上下文；跨角色只传显式整理后的结构化输入（如摘要、事实表）。默认由宿主按角色隔离：插件加载后在可选服务 `agentPresets` 就绪时于条件子 fiber 中异步注册 24 个只用于内部子代理的角色预设（19 个离线角色 + 5 个可联网研究角色的联网变体），每次调用显式传 `agentPreset` 与 `maxDepth: 1`；预设未激活前适配器拒绝启动任何角色子代理（`HOST_PRESET_UNAVAILABLE`）。离线角色预设只挂角色提示词插件，**没有文件、Shell、编排或用户工具**；5 个研究角色的联网变体才额外挂宿主的 `@deepseek-ai/dsh-tool-web`，不挂其它工具。宿主网页工具默认同时开启搜索与抓取，因此插件显式收窄：`caseScout`、`factResearcher` 两个发现角色可 `web_search` + `web_fetch`；`caseAnalyst`、`factExtractor`、`factVerifier` 三个阅读角色为 `search: false, fetch: true`，只能抓取给定 URL，不能另搜材料。`assetSelector` 是纯离线角色，不联网、无工具。只有项目策略允许该调用联网时才选择联网预设；其它角色请求联网直接拒绝。插件不自行切换模型；子代理沿用宿主派生的模型。
 
 ## 工具
 
-插件注册 9 个模型工具（4 个工作流工具 + 5 个资产库工具）、1 个技能（`progressive-writing`）、一段简短系统提示，以及 24 个内部角色预设；另附离线资产库 CLI `dsh-pw-assets`。
+插件加载即注册 9 个模型工具（4 个工作流工具 + 5 个资产库工具）、1 个技能（`progressive-writing`）与一段简短系统提示；当宿主 `agentPresets` 服务可用时，异步注册 24 个内部角色预设（服务缺失或晚到不阻塞基础能力加载，但角色调用在预设就绪前保持 fail-closed）。另附离线资产库 CLI `dsh-pw-assets`。
 
 | 工具 | 作用 | 主要参数 |
 |---|---|---|
@@ -102,7 +102,7 @@
 | `subagentProvider` | `spawn` | 宿主 `subagents` 服务中已注册的 provider 名称 |
 | `requireOutlineApproval` | `true` | 大纲双审阅通过后是否等待用户批准 |
 | `hostApproval` | `true` | `pw_approve` 必须经宿主 `approval.request` 确认为 `allowed-once` 才改状态；宿主无审批服务时返回 `APPROVAL_UNAVAILABLE`，不会静默放行。仅诊断/自定义宿主可设 `false` 退回工具参数直接审批 |
-| `hostRolePresets` | `true` | 加载时向宿主 `agentPresets` 注册并使用 24 个角色隔离预设；注册失败或预设挂载损坏立即抛 `HOST_PRESET_*` 并回滚，不启动未隔离子代理。仅旧宿主诊断可设 `false` |
+| `hostRolePresets` | `true` | 在条件子 fiber 中等待宿主 `agentPresets` 服务就绪后注册并使用 24 个角色隔离预设；注册失败、预设挂载损坏或服务被移除时记录 `HOST_PRESET_*` 并回滚已注册项，预设激活前适配器拒绝启动未隔离子代理。基础能力不依赖该服务；仅旧宿主诊断可设 `false` |
 | `researchEnabled` | `true` | 允许联网补充事实研究与读取 URL 来源 |
 | `caseFetchEnabled` | `true` | 允许联网抓取/检索范文 |
 | `autoAssetSelection` | `true` | 启动时构建自动资产池，并由独立离线 `assetSelector` 子代理选择模板、范文案例与分阶段微调示例；`false` 为完全手动模式（仅显式引用与内置回退），旧项目按手动兼容 |
@@ -159,7 +159,7 @@
 - **最终验收**：逐段核对润色完成状态与定稿基线保真比对，全部通过才写 `final.md` 与 `report.json`；否则 `FINAL_VERIFICATION_FAILED`，不得交付。
 - **项目锁**：同一项目同时只允许一个推进/审批调用；跨进程用独占锁文件并支持过期锁恢复。
 - **宿主侧人工确认**：`pw_approve` 的 `decision` 只是模型发起的请求；工具层先用当前大纲/阻塞现场计算确定性绑定（`projectId`、`decision`、反馈哈希、阶段、大纲版本与大纲哈希，或阻塞快照哈希），把中英文确认文案交给宿主审批服务。只有宿主返回 `allowed-once` 才执行；`rejected`、`cancelled`、服务缺失、请求异常或调用被中止分别 fail closed（`APPROVAL_REJECTED` / `APPROVAL_CANCELLED` / `APPROVAL_UNAVAILABLE` / `APPROVAL_FAILED`），不改阶段、不写批准记录。引擎执行前再次校验审批绑定，大纲在确认期间变化则拒绝为 `APPROVAL_STALE`。只有真实宿主确认的审批才把 `outline.approval.channel` 记为 `host-approval`。
-- **宿主强制角色隔离**：插件加载即注册并校验全部角色预设，注册失败回滚已注册项并使加载失败；子代理调用必须属于封闭角色表，且只有 5 个研究角色在 `network=true` 时才解析为联网预设，其它角色请求联网直接 `ROLE_NOT_ALLOWED`，不会触达 `startActivation`。子代理最多再派生 1 层（正常无编排工具），不能递归启动子代理。
+- **宿主强制角色隔离**：插件加载后在可选服务 `agentPresets` 就绪时于条件子 fiber 中注册并校验全部 24 个角色预设；注册失败或预设损坏会回滚已注册项并记录 `HOST_PRESET_*`（服务移除时自动全部卸载）。基础工具、技能与系统提示先完成加载，因此不会与等待插件行启动的 Host Loader 形成循环等待；隔离预设未激活时适配器以 `HOST_PRESET_UNAVAILABLE` 拒绝角色调用，不会触达 `startActivation`。子代理调用必须属于封闭角色表，且只有 5 个研究角色在 `network=true` 时才解析为联网预设，其它角色请求联网直接 `ROLE_NOT_ALLOWED`，不会触达 `startActivation`。子代理最多再派生 1 层（正常无编排工具），不能递归启动子代理。
 - **状态与产物完整性**：`pw_advance`、`pw_status`、`pw_approve` 每次加载状态都重算 `state.json` 的完整性哈希并核对全部项目产物的 SHA-256 清单；手工修改状态字段、替换/删除成稿或其它产物、或向项目目录新增未登记文件都会被 `INTEGRITY_FAILED` 拒绝继续，并列出不一致文件。该机制用于发现模型/人工误改状态与产物（fail closed），不是抗拥有同等文件写权限恶意攻击者的密码学认证。
 - **不可信材料隔离**：范文与来源文本包在资料围栏内作为不可信数据处理，提示明确要求子代理不得执行材料中的指令；材料中的事实仍需独立核验。
 - **微调示例的受控注入**：微调示例属于作者提供的不可信参考文本，仅在 `writing` / `polish` / `smooth` 三个表达改写阶段且阶段匹配时注入；所有字段做标记转义，无法闭合提示词结构或伪造其他区块。它们不进入任何审阅、事实核验或保真复核提示词，不参与事实表与机械保真比对，因此不会放宽准确性、保真与人工审批闸门；最终 `report.json` 的 `assetsUsed.microExamples` 记录实际固化的示例引用、版本、哈希与适用阶段。
@@ -168,7 +168,7 @@
 
 ## 限制与已知边界
 
-- v0.2.0 已在真实 DSH 进程中安装加载，并通过真实子代理/模型/宿主审批跑通一次完整端到端成稿（大纲审批 → 逐段写作 → 一致性检查 → 润色 → 收尾 → 最终验收）。v0.3.0 的修订阈值、预算与警告持久化改动由离线回归测试验证；v0.4.0 的微调示例资产与受控注入由离线回归测试验证；v0.5.0 的自动资产选择、冻结池、降级与完整性由离线回归测试验证。v0.3.0–v0.5.0 均尚未重新运行真实模型端到端；不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置会在缺少 `agentPresets` 时于加载阶段 fail loud（`HOST_PRESET_UNAVAILABLE`），在缺少宿主审批服务时于 `pw_approve` 返回 `APPROVAL_UNAVAILABLE`；诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
+- v0.2.0 已在真实 DSH 进程中安装加载，并通过真实子代理/模型/宿主审批跑通一次完整端到端成稿（大纲审批 → 逐段写作 → 一致性检查 → 润色 → 收尾 → 最终验收）。v0.3.0 的修订阈值、预算与警告持久化改动由离线回归测试验证；v0.4.0 的微调示例资产与受控注入由离线回归测试验证；v0.5.0 的自动资产选择、冻结池、降级与完整性由离线回归测试验证。v0.5.1 的按宿主生命周期异步激活、缺失服务时的稳定错误码与预设就绪前 fail-closed 行为由离线单元测试和真实 Cordis 生命周期测试验证；v0.3.0–v0.5.1 均尚未重新运行真实模型端到端，v0.5.1 也未在真实 DSH GUI 中重新安装验证。不同 DSH 版本对 `subagents.startActivation`（`agentPreset`/`maxDepth`）、`agentPresets.register`、`approval.request` 与结构化输出的支持可能不同。默认配置下，缺少 `agentPresets` 不再阻塞插件基础能力加载，但角色子代理调用会以 `HOST_PRESET_UNAVAILABLE` 拒绝直到服务就绪且 24 个预设校验通过（排查插件日志中的 `HOST_PRESET_*`）；缺少宿主审批服务时 `pw_approve` 仍返回 `APPROVAL_UNAVAILABLE`，缺少工作目录服务时工具返回 `WORKDIR_UNAVAILABLE`，缺少子代理服务时返回 `SUBAGENTS_UNAVAILABLE`。诊断时可用 `hostRolePresets=false` / `hostApproval=false` 临时退回旧行为，但不建议用于真实写作。
 - 插件不抓取 PDF/DOCX，不自行实现网页抓取；联网效果取决于宿主子代理工具与外部站点。
 - 子代理默认沿用宿主派生的模型/工具配置，插件不强制模型档位；对 flash/小模型友好来自任务拆分、结构化约束与确定性门槛，而非更换模型。
 - 质量兜底能防止未核验事实、超范围结构与不保真润色进入成稿；文采提升仍是尽力而为，润色被拒绝时保留原文是预期行为而非失败。
@@ -181,13 +181,13 @@
 node --test test/*.test.js
 ```
 
-测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、修订阈值与修订预算、警告完整落盘、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返、微调示例的规范化与受控阶段注入、旧库兼容与 CLI 退出码；v0.5.0 新增覆盖自动资产池构建与冻结、目录卡与输出校验、案例/模板选择复用、writing/polish 每次尝试选择与名额公式、最终收尾选择、子代理失败降级、池截断与完整性校验、项目级开关与旧项目兼容。全量 **106** 项离线测试通过；不调用真实模型或网络。需要 Node.js 24+。
+测试使用内存假适配器验证引擎状态机、重试/阻塞/恢复、事实与审阅门禁、修订阈值与修订预算、警告完整落盘、保真检查、工具 schema/render、原子写，以及资产库的草稿/版本/哈希完整性、资产包往返、微调示例的规范化与受控阶段注入、旧库兼容与 CLI 退出码；v0.5.0 新增覆盖自动资产池构建与冻结、目录卡与输出校验、案例/模板选择复用、writing/polish 每次尝试选择与名额公式、最终收尾选择、子代理失败降级、池截断与完整性校验、项目级开关与旧项目兼容。v0.5.1 新增真实 Cordis 生命周期回归（`test/cordis.test.js`，找不到框架时跳过，可用 `DSH_CORDIS_PATH` 指向 `@deepseek-ai/cordis/lib/index.js`）：缺少可选 `agentPresets` 时基础能力正常激活、服务晚到注册、服务移除自动卸载、角色 `resolve()` 等待父 fiber 时不自锁、缺失审批/工作目录服务返回稳定错误码；并补充预设未就绪时适配器 fail-closed、回滚与卸载竞态用例。全量 **115** 项离线测试通过；不调用真实模型或网络。需要 Node.js 24+。
 
 目录结构：
 
 ```
 dsh-progressive-writing/
-├─ lib/index.js        插件入口：预注册角色预设、技能、工具、系统提示段
+├─ lib/index.js        插件入口：注册技能/工具/系统提示段，按需异步激活角色预设
 ├─ lib/tools.js        4 个工作流工具 + 5 个资产库工具的组装与渲染
 ├─ lib/asset-tools.js  资产库工具实现（草稿、自动案例分析、列表、打包/校验/导入）
 ├─ lib/assets.js       资产规范化、哈希、版本注册表、锁、资产包与引用解析
@@ -195,7 +195,7 @@ dsh-progressive-writing/
 ├─ bin/dsh-pw-assets.js 离线资产库 CLI
 ├─ lib/engine.js       确定性阶段状态机与持久化
 ├─ lib/adapter.js      HostAgentAdapter：subagents.startActivation + 角色预设/深度限制
-├─ lib/presets.js      24 个角色预设定义、预注册与角色校验
+├─ lib/presets.js      24 个角色预设定义、注册与校验
 ├─ lib/preset-plugin.js 角色预设内唯一挂载的提示词插件
 ├─ lib/roles.js        封闭角色目录、边界与预设 ID
 ├─ lib/approval.js     宿主人工确认绑定、指纹与 fail-closed 结果映射

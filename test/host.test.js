@@ -8,7 +8,9 @@ import {
 } from '../lib/approval.js'
 import { HostAgentAdapter } from '../lib/adapter.js'
 import { ProgressiveWritingEngine, normalizeConfig } from '../lib/engine.js'
-import { apply, registerSkills } from '../lib/index.js'
+import {
+  activateRolePresets, apply, attachRolePresets, inject as pluginInject, registerSkills,
+} from '../lib/index.js'
 import { NETWORK_ROLES, ROLE_NAMES, presetIdFor } from '../lib/roles.js'
 import {
   buildRolePresetDefinitions,
@@ -282,13 +284,21 @@ test('integrity fails closed when state.json or an artifact is modified outside 
   assert.equal((await engine2.status(pid2)).phase, 'awaiting_outline_approval', 'restoring the original bytes restores integrity')
 })
 
-test('plugin apply eagerly registers presets, disposes them, and fails loud without host preset service', async () => {
+test('plugin apply registers base capabilities without awaiting optional role presets', async () => {
+  // agentPresets is optional: it belongs in a conditional child fiber, never
+  // in the base inject list (which would block loading on old hosts or when a
+  // profile disables role presets).
+  for (const dependency of ['tools', 'skills', 'systemPrompt']) {
+    assert.ok(pluginInject.includes(dependency), `plugin inject must declare ${dependency}`)
+  }
+  assert.equal(pluginInject.includes('agentPresets'), false, 'agentPresets must not be a hard dependency')
   const live = new Map()
   const removed = []
   const effects = []
   const skills = []
   const tools = []
   const sections = []
+  const injected = []
   const presetService = {
     register(def) {
       live.set(def.id, def)
@@ -296,28 +306,49 @@ test('plugin apply eagerly registers presets, disposes them, and fails loud with
     },
     resolve(id) { return live.get(id) ? { id, broken: null } : null },
   }
+  const presetCtx = {
+    get: (name) => (name === 'agentPresets' ? presetService : undefined),
+    effect: (fn) => effects.push(fn),
+  }
   const ctx = {
-    get: (name) => {
-      if (name === 'agentPresets') return presetService
-      if (name === 'workingDirectory') return { ensure: async () => 'C:/workspace' }
-      return undefined
+    // Simulate a conditional child fiber that has not finished (or even
+    // started) yet. If apply awaited this thenable it would reject.
+    inject(deps, callback) {
+      injected.push({ deps, callback })
+      return { then() { throw new Error('parent apply must not await the optional preset fiber') } }
     },
+    get: (name) => (name === 'workingDirectory' ? { ensure: async () => 'C:/workspace' } : undefined),
     tools: { register: (t) => tools.push(t) },
     skills: { register: (s) => skills.push(s) },
     systemPrompt: { section: (s) => sections.push(s) },
-    effect: (fn) => effects.push(fn),
   }
   await apply(ctx, {})
-  assert.equal(live.size, 24)
   assert.equal(skills.length, 1)
   assert.equal(skills[0].name, 'progressive-writing')
   assert.equal(tools.length, 9)
   assert.equal(sections.length, 1)
+  assert.equal(injected.length, 1)
+  assert.deepEqual(injected[0].deps, ['agentPresets'])
+  assert.equal(live.size, 0, 'preset registration happens only when the optional child activates')
+
+  // The child callback owns registration and its disposer.
+  await injected[0].callback(presetCtx)
+  assert.equal(live.size, 24)
   assert.equal(effects.length, 1)
   const disposer = effects[0]()
   await disposer()
   assert.equal(live.size, 0)
   assert.equal(removed.length, 24)
+
+  // hostRolePresets=false must not require inject/agentPresets at all.
+  const offTools = []
+  const offCtx = {
+    tools: { register: (t) => offTools.push(t) },
+    skills: { register: () => {} },
+    systemPrompt: { section: () => {} },
+  }
+  await apply(offCtx, { hostRolePresets: false })
+  assert.equal(offTools.length, 9)
 
   const missing = { get: () => undefined, tools: { register: () => { throw new Error('must not register tools') } }, skills: { register: () => { throw new Error('must not register skill') } }, systemPrompt: { section: () => { throw new Error('must not register section') } } }
   await assert.rejects(apply(missing, {}), (e) => e.code === 'HOST_PRESET_UNAVAILABLE')
@@ -330,4 +361,125 @@ test('plugin apply eagerly registers presets, disposes them, and fails loud with
   assert.equal(normalizeConfig({}).hostRolePresets, true)
   assert.equal(typeof registerSkills, 'function')
   assert.equal(typeof normalizeToolOutput, 'function')
+})
+
+test('conditional preset activation reports broken mounts and rolls back; teardown races stay clean', async () => {
+  const makeService = ({ brokenId = null } = {}) => {
+    const live = new Set()
+    return {
+      live,
+      register(def) { live.add(def.id); return () => live.delete(def.id) },
+      resolve(id) { return live.has(id) ? { id, broken: id === brokenId ? 'role plugin failed to mount' : null } : null },
+    }
+  }
+
+  // A broken role preset surfaces an actionable HOST_PRESET_BROKEN log and
+  // unregisters every preset already accepted by the host.
+  const broken = makeService({ brokenId: presetIdFor('outlineArchitect', { network: false }) })
+  const errors = []
+  const brokenState = { active: false, ids: [], token: null }
+  await assert.rejects(
+    activateRolePresets({ get: (n) => (n === 'agentPresets' ? broken : undefined), effect: () => { throw new Error('must not register an effect on failure') } }, { logger: { error: (m) => errors.push(m), info: () => {} }, state: brokenState }),
+    (e) => e.code === 'HOST_PRESET_BROKEN',
+  )
+  assert.equal(broken.live.size, 0)
+  assert.equal(brokenState.active, false)
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /HOST_PRESET_BROKEN/)
+
+  // If the child was unloaded while registration was awaiting the host, the
+  // effect cannot be created. Dispose immediately and treat it as a clean
+  // teardown rather than a failed activation.
+  const racing = makeService()
+  const raceErrors = []
+  const racingCtx = {
+    get: (n) => (n === 'agentPresets' ? racing : undefined),
+    effect: () => { throw Object.assign(new Error('cannot create effect on inactive context'), { code: 'INACTIVE_EFFECT' }) },
+  }
+  const racingState = { active: false, ids: [], token: null }
+  assert.equal(await activateRolePresets(racingCtx, { logger: { error: (m) => raceErrors.push(m), info: () => {} }, state: racingState }), null)
+  assert.equal(racing.live.size, 0)
+  assert.equal(racingState.active, false)
+  assert.equal(raceErrors.length, 0)
+
+  // A real effect-registration failure is logged and rolled back.
+  const failing = makeService()
+  const failErrors = []
+  const failingCtx = {
+    get: (n) => (n === 'agentPresets' ? failing : undefined),
+    effect: () => { throw new TypeError('effect host broken') },
+  }
+  const failingState = { active: false, ids: [], token: null }
+  await assert.rejects(activateRolePresets(failingCtx, { logger: { error: (m) => failErrors.push(m), info: () => {} }, state: failingState }), /effect host broken/)
+  assert.equal(failing.live.size, 0)
+  assert.equal(failingState.active, false)
+  assert.equal(failErrors.length, 1)
+  assert.match(failErrors[0], /HOST_PRESET_FAILED/)
+
+  // A successful activation marks the shared state ready only after the
+  // effect is installed, and its disposer clears readiness. A stale disposer
+  // from an earlier activation must not clear a newer activation's state.
+  const state = { active: false, ids: [], token: null }
+  const makeLiveCtx = (service) => {
+    let disposer = null
+    return {
+      ctx: { get: (n) => (n === 'agentPresets' ? service : undefined), effect: (fn) => { disposer = fn() } },
+      dispose: () => disposer(),
+    }
+  }
+  const firstService = makeService()
+  const first = makeLiveCtx(firstService)
+  await activateRolePresets(first.ctx, { logger: { error: () => {}, info: () => {} }, state })
+  assert.equal(state.active, true)
+  assert.equal(state.ids.length, 24)
+  assert.ok(state.token)
+  const firstToken = state.token
+  const secondService = makeService()
+  const second = makeLiveCtx(secondService)
+  await activateRolePresets(second.ctx, { logger: { error: () => {}, info: () => {} }, state })
+  const secondToken = state.token
+  assert.notEqual(secondToken, firstToken)
+  await first.dispose()
+  assert.equal(firstService.live.size, 0)
+  assert.equal(state.active, true, 'stale disposer must not clear the newer activation')
+  assert.equal(state.token, secondToken)
+  assert.equal(state.ids.length, 24)
+  await second.dispose()
+  assert.equal(secondService.live.size, 0)
+  assert.equal(state.active, false)
+  assert.deepEqual(state.ids, [])
+  assert.equal(state.token, null)
+
+  // attachRolePresets checks the conditional-child capability without
+  // touching any raw service property.
+  assert.throws(() => attachRolePresets({ get: () => undefined }), (e) => e.code === 'HOST_PRESET_UNAVAILABLE')
+})
+
+test('role adapter fails closed until isolated presets are active', async () => {
+  let starts = 0
+  const ctx = {
+    get(name) {
+      if (name !== 'subagents') return undefined
+      return {
+        async startActivation() {
+          starts += 1
+          throw new Error('fake start')
+        },
+      }
+    },
+  }
+  const presetStatus = { active: false, ids: [], token: null }
+  const adapter = new HostAgentAdapter(ctx, { presetStatus })
+  const request = { role: 'writer', label: 'writing', prompt: 'p', schema: { type: 'object' }, config: { subagentProvider: 'spawn' } }
+
+  await assert.rejects(adapter.run(request), (e) => e.code === 'HOST_PRESET_UNAVAILABLE')
+  assert.equal(starts, 0, 'startActivation must not be called before presets are active')
+
+  presetStatus.active = true
+  await assert.rejects(adapter.run(request), (e) => e.code === 'SUBAGENT_FAILED')
+  assert.equal(starts, 1)
+
+  presetStatus.active = false
+  await assert.rejects(adapter.run({ ...request, config: { subagentProvider: 'spawn', hostRolePresets: false } }), (e) => e.code === 'SUBAGENT_FAILED')
+  assert.equal(starts, 2, 'explicit diagnostic opt-out remains available')
 })
