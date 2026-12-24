@@ -223,7 +223,7 @@ test('v0.4.0 engine: only expression stages receive stage-matched immutable micr
   const polishV1 = await publish(root, 'polish-tip', microContent({ title: '润色微调', stages: ['polish'], before: POLISH_MARK, after: '改句P1', reason: '删虚词' }))
   const smoothV1 = await publish(root, 'smooth-tip', microContent({ title: '收尾微调', stages: ['smooth'], before: SMOOTH_MARK, after: '改句S1', reason: '首尾呼应' }))
   const fake = makeFake()
-  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake, config: { ...side.config } })
+  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake, config: { ...side.config, dynamicWindow: { enabled: false } } })
   const started = await engine.start({ ...START_ARGS, microExamples: ['local:write-tip', 'local:polish-tip', 'local:smooth-tip'] }, { parent: PARENT, signal })
   const projectId = started.projectId
 
@@ -283,7 +283,7 @@ test('v0.4.0 engine: a project without microExamples never injects the micro blo
   const { side, root } = libSetup(cwd)
   await publish(root, 'available-but-unused', microContent({ title: '未被引用的微调', stages: ['writing', 'polish', 'smooth'] }))
   const fake = makeFake()
-  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake, config: { ...side.config } })
+  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake, config: { ...side.config, dynamicWindow: { enabled: false } } })
   const started = await engine.start({ ...START_ARGS }, { parent: PARENT, signal })
   await advanceUntil(engine, started.projectId, ['awaiting_outline_approval'])
   await engine.approve(started.projectId, { decision: 'approve' }, { parent: PARENT, signal })
@@ -322,7 +322,7 @@ test('v0.4.0 tools: pw_asset_write/register/update/list/pack accept micro withou
   assert.deepEqual(list.libraries[0].assets[0].stages, ['writing', 'polish'])
   const listText = t.pw_asset_list.output.render({}, list)[0].text
   assert.ok(listText.includes('[micro] tighten-transition'))
-  assert.ok(listText.includes('阶段：逐段写作/逐段保真润色'))
+  assert.ok(listText.includes('阶段：写作/保真润色'))
   const w2 = await t.pw_asset_write.execute({ scope: 'local', kind: 'micro', id: 'tighten-transition', content: microContent({ stages: ['smooth'], before: SMOOTH_MARK, after: '改句S1', title: '改为收尾示例' }) }, exec())
   assert.equal(w2.ok, true, JSON.stringify(w2))
   const up = await t.pw_asset_update.execute({ scope: 'local', kind: 'micro', id: 'tighten-transition', expectedVersion: 1, changeNote: '改阶段', expectedDraftHash: w2.draftHash }, exec())
@@ -368,7 +368,7 @@ test('v0.4.0 CLI: micro write/register/update/list/pack/verify/import works offl
   assert.equal(reg.json.version, 1)
   const human = await run(['list', 'local'])
   assert.equal(human.code, 0, human.err)
-  assert.ok(human.out.includes('[micro] tighten-transition') && human.out.includes('阶段：逐段写作/逐段保真润色'))
+  assert.ok(human.out.includes('[micro] tighten-transition') && human.out.includes('阶段：写作/保真润色'))
   const w2 = await run(['write', 'local', 'micro', 'tighten-transition', '--file', 'micro-v2.json', ...common])
   assert.equal(w2.code, 0, w2.err)
   const up = await run(['update', 'local', 'micro', 'tighten-transition', '--expected-version', '1', '--change-note', '改收尾示例', '--draft-hash', w2.json.draftHash, ...common])

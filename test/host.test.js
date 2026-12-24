@@ -24,12 +24,12 @@ const PARENT = { id: 'lead-host-test' }
 const signal = new AbortController().signal
 const exec = (extra = {}) => ({ agent: PARENT, signal, ...extra })
 
-test('closed role catalogue builds 24 eager presets with least-privilege tool composition', () => {
-  assert.equal(ROLE_NAMES.length, 19)
+test('closed role catalogue builds 27 eager presets with least-privilege tool composition', () => {
+  assert.equal(ROLE_NAMES.length, 22)
   assert.equal(NETWORK_ROLES.size, 5)
   const defs = buildRolePresetDefinitions()
-  assert.equal(defs.length, 24)
-  assert.equal(new Set(defs.map((d) => d.id)).size, 24)
+  assert.equal(defs.length, 27)
+  assert.equal(new Set(defs.map((d) => d.id)).size, 27)
   const selector = defs.find((d) => d.id === presetIdFor('assetSelector'))
   assert.ok(selector)
   assert.equal(selector.plugins.length, 1)
@@ -75,11 +75,11 @@ test('registerRolePresets refuses missing services and rolls back a broken mount
     resolve(id) { return live.get(id) ? { id, broken: null } : null },
   }
   const registered = await registerRolePresets({ get: (name) => (name === 'agentPresets' ? healthy : undefined) })
-  assert.equal(registered.ids.length, 24)
-  assert.equal(live.size, 24)
+  assert.equal(registered.ids.length, 27)
+  assert.equal(live.size, 27)
   await registered.dispose()
   assert.equal(live.size, 0)
-  assert.equal(removed.length, 24)
+  assert.equal(removed.length, 27)
 
   const brokenRemoved = []
   let count = 0
@@ -333,12 +333,12 @@ test('plugin apply registers base capabilities without awaiting optional role pr
 
   // The child callback owns registration and its disposer.
   await injected[0].callback(presetCtx)
-  assert.equal(live.size, 24)
+  assert.equal(live.size, 27)
   assert.equal(effects.length, 1)
   const disposer = effects[0]()
   await disposer()
   assert.equal(live.size, 0)
-  assert.equal(removed.length, 24)
+  assert.equal(removed.length, 27)
 
   // hostRolePresets=false must not require inject/agentPresets at all.
   const offTools = []
@@ -431,7 +431,7 @@ test('conditional preset activation reports broken mounts and rolls back; teardo
   const first = makeLiveCtx(firstService)
   await activateRolePresets(first.ctx, { logger: { error: () => {}, info: () => {} }, state })
   assert.equal(state.active, true)
-  assert.equal(state.ids.length, 24)
+  assert.equal(state.ids.length, 27)
   assert.ok(state.token)
   const firstToken = state.token
   const secondService = makeService()
@@ -443,7 +443,7 @@ test('conditional preset activation reports broken mounts and rolls back; teardo
   assert.equal(firstService.live.size, 0)
   assert.equal(state.active, true, 'stale disposer must not clear the newer activation')
   assert.equal(state.token, secondToken)
-  assert.equal(state.ids.length, 24)
+  assert.equal(state.ids.length, 27)
   await second.dispose()
   assert.equal(secondService.live.size, 0)
   assert.equal(state.active, false)

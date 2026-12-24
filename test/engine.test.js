@@ -13,7 +13,7 @@ const signal = new AbortController().signal
 async function engineFor(overrides = {}, config = {}, extra = {}) {
   const cwd = await makeWorkspace()
   const fake = makeFake(overrides)
-  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake, config: { ...config }, ...extra })
+  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake, config: { dynamicWindow: { enabled: false }, ...config }, ...extra })
   const started = await engine.start({ ...START_ARGS, ...(extra.startArgs ?? {}) }, { parent: PARENT, signal })
   return { cwd, fake, engine, projectId: started.projectId, started }
 }
@@ -32,7 +32,7 @@ test('config normalization and stateDir safety', () => {
   assert.equal(DEFAULT_CONFIG.stateDir, '.progressive-writing')
   assert.equal(DEFAULT_CONFIG.subagentProvider, 'spawn')
   assert.equal(DEFAULT_CONFIG.requireOutlineApproval, true)
-  assert.equal(DEFAULT_CONFIG.maxParallel, 3)
+  assert.equal(DEFAULT_CONFIG.maxParallel, 2)
   assert.equal(normalizeStateDir(undefined), '.progressive-writing')
   assert.equal(normalizeStateDir('./custom/state/'), 'custom/state')
   for (const bad of ['../x', '/abs', 'C:/abs', 'a/../b', 'a\0b', '   ']) {
@@ -97,8 +97,10 @@ test('happy path: case study → verified facts → draft → dual review → ap
   assert.equal(r4.outline.units.reduce((n, u) => n + u.targetWords, 0), 120)
   assert.ok(r4.outline.units.every((u) => u.targetWords === 60))
   assert.equal(fake.counts.outlineReviewerStructure, 1)
-  assert.equal(fake.counts.outlineReviewerReadability, 1)
-  assert.notEqual(fake.callsOf('outlineReviewerStructure')[0].prompt, fake.callsOf('outlineReviewerReadability')[0].prompt)
+  assert.equal(fake.counts.outlineReviewerReadability, 0, 'short outlines use one combined structure+readability reviewer')
+  const combinedOutlinePrompt = fake.callsOf('outlineReviewerStructure')[0].prompt
+  assert.ok(combinedOutlinePrompt.includes('结构与可读性审阅员'))
+  assert.ok(combinedOutlinePrompt.includes('读者理解与可写性'))
   assert.equal(fake.counts.writer, 0, 'no writing before approval')
 
   const callsBefore = fake.calls.length
@@ -135,16 +137,16 @@ test('happy path: case study → verified facts → draft → dual review → ap
   assert.ok(second.includes('说明提升效率的现实价值，并提醒关注成本与推广条件'), 'second unit goal present')
   assert.ok(second.includes('典型作物的光合作用能量转化效率约为3%，提升效率既有空间也有现实价值。'), 'global thesis present')
   assert.ok(second.includes('某田间试验中实验组产量提高12%。'), 'second verified fact present')
-  // The reviewer runs as an independent role after each paragraph.
+  // Legacy sequential mode still runs an independent reviewer after each paragraph.
   assert.equal(fake.counts.unitReviewer, 2)
   assert.ok(fake.callsOf('unitReviewer')[0].prompt.includes(U01_TEXT))
-  assert.equal(fake.counts.consistencyReviewerFact, 1)
+  assert.equal(fake.counts.consistencyReviewerFact, 0, 'short articles use one combined consistency reviewer')
   assert.equal(fake.counts.consistencyReviewerStructure, 1)
-  assert.equal(fake.counts.consistencyReviewerTerminology, 1)
-  const consistencyPrompts = ['consistencyReviewerFact', 'consistencyReviewerStructure', 'consistencyReviewerTerminology'].map((r) => fake.callsOf(r)[0].prompt)
-  assert.equal(new Set(consistencyPrompts).size, 3)
-  for (const p of consistencyPrompts) assert.ok(p.includes(U01_TEXT) && p.includes(U02_TEXT), 'consistency reviewer sees the full draft')
-  assert.ok(fake.callsOf('consistencyReviewerStructure')[0].prompt.includes('不能新增、删除、合并、拆分或重排段落'), 'structure reviewer is told the executor only allows in-place paragraph revisions')
+  assert.equal(fake.counts.consistencyReviewerTerminology, 0)
+  const combinedConsistencyPrompt = fake.callsOf('consistencyReviewerStructure')[0].prompt
+  assert.ok(combinedConsistencyPrompt.includes(U01_TEXT) && combinedConsistencyPrompt.includes(U02_TEXT), 'consistency reviewer sees the full draft')
+  assert.ok(combinedConsistencyPrompt.includes('不能新增、删除、合并、拆分或重排段落'), 'structure reviewer is told the executor only allows in-place paragraph revisions')
+  assert.ok(combinedConsistencyPrompt.includes('事实、数字与证据') && combinedConsistencyPrompt.includes('术语、语法与格式'))
   assert.ok(fake.callsOf('finalSmoother')[0].prompt.includes('整批替换会同进同退'), 'final smoother is told replacements are accepted or withheld as one batch')
   // Polish: every paragraph runs the mechanical + independent fidelity guard.
   assert.equal(fake.counts.polisher, 2)
@@ -349,7 +351,7 @@ test('consistency review failure → targeted revision → re-review passes → 
     issues: [{ severity: 'major', category: 'terminology', unitId: 'U01', quote: '这一过程就是光合作用', problem: '术语定义句式与术语表不一致', suggestion: '把“就是”改为“称为”' }],
   }
   const { fake, engine, projectId } = await engineFor({
-    consistencyReviewerFact: [revise, approveReview()],
+    consistencyReviewerStructure: [revise, approveReview()],
   })
   await advanceUntil(engine, projectId, ['awaiting_outline_approval'])
   await engine.approve(projectId, { decision: 'approve' }, { parent: PARENT, signal })
@@ -379,9 +381,9 @@ test('consistency review failure → targeted revision → re-review passes → 
   const report = JSON.parse(await readFile(join(dir, 'report.json'), 'utf8'))
   assert.deepEqual(report.consistency, { rounds: 2, revisions: 1 })
   assert.equal(report.polish.keptOriginal, 0)
-  assert.ok(fake.counts.consistencyReviewerFact === 2)
-  assert.ok(fake.counts.consistencyReviewerStructure === 2)
-  assert.ok(fake.counts.consistencyReviewerTerminology === 2)
+  assert.equal(fake.counts.consistencyReviewerStructure, 2)
+  assert.equal(fake.counts.consistencyReviewerFact, 0)
+  assert.equal(fake.counts.consistencyReviewerTerminology, 0)
   // Polish receives the revised baseline text, not the original draft.
   const polisherU01 = fake.callsOf('polisher').find((c) => c.label.includes('U01'))
   assert.ok(polisherU01.prompt.includes('称为光合作用'))

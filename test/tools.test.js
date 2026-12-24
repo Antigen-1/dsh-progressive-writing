@@ -166,7 +166,7 @@ test('renderResult: awaiting gate only inside gate phase, issues/warnings caps, 
   const blocked = renderResult({ ok: false, phase: 'blocked', projectId: 'pw-2', code: 'UNIT_REJECTED', blocked: { message: '本段连续未通过', returnPhase: 'writing' }, warnings: ['注意甲'] })
   assert.ok(blocked.includes('工作流已阻塞 [UNIT_REJECTED]'))
   assert.ok(blocked.includes('原因：本段连续未通过'))
-  assert.ok(blocked.includes('可恢复阶段：writing（逐段写作与审阅）'))
+  assert.ok(blocked.includes('可恢复阶段：writing（写作与窗口审阅）'))
   assert.ok(blocked.includes('pw_approve(decision="retry"'))
   assert.ok(blocked.includes('注意：注意甲'))
   const failure = renderResult({ ok: false, code: 'INVALID_INPUT', projectId: 'pw-3', error: '参数校验失败', errors: ['topic 必填'], hint: '先调用 pw_start' })

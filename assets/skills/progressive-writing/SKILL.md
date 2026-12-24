@@ -18,11 +18,11 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 1. **范文学习 + 风格指南**（`cases`）：分析用户给的本地/网页范文；没给范文且允许联网时检索 1–3 篇高质量公开范文。产出风格指南（结构惯例、开头/正文/结尾技法、语气、可迁移手法、应避免问题）。没有范文时退回体裁通用风格模板。
 2. **事实抽取 + 独立核验**（`facts`）：从来源抽取事实并逐条核验；允许联网且已有来源未覆盖关键点时补充研究事实（标注出处）。未核验事实不得作为硬依据；可核验事实表会约束大纲与写作。
 3. **拟定大纲**（`outline_draft`）：结构设计师根据主题、风格指南、已核验事实拟定结构化大纲：标题、中心主旨、若干段（每段有目标、要点、目标字数、引用事实编号、承接方式）。
-4. **审阅和完善大纲**（`outline_review` → 必要时 `outline_revise`）：结构/逻辑与读者可读性两位独立审阅员分别审阅；不通过则有针对性地修订后重审。通过后有用户审批闸门（默认开启）：停在 `awaiting_outline_approval`，必须把大纲呈给用户并等待明确批准。
-5. **逐段写作**（`writing`）：每段由写作者子代理依据“全文主题与大纲 + 本段目标/要点/字数 + 上段结尾摘要 + 本段可用已核验事实表 + 风格指南 + 术语表 + 用户要求与禁项”撰写；随后独立审阅员检查事实忠实、任务完成、衔接、字数与风格，不通过则带具体问题重试。修订前的段落版本会归档，已通过审阅的其他段落不随意改写。
-6. **全文一致性检查**（`consistency`）：事实、结构衔接、术语三路独立审阅员检查全稿；发现问题则定向修订、重新合成，直到通过或达到上限。
-7. **润色**（`polish`）：只改风格措辞。逐段润色先经过确定性保真检查（数字、引号、引用编号不增不减不改写），再由保真复核子代理判断语义/极性/条件/确定性是否保持；不通过重试，连续失败则保留原文，绝不带着可能改变含义的润色进入成稿。
-8. **收尾与最终验收**（`final_smooth` → `final_verify`）：整篇衔接微调同样逐个替换经过双重保真检查（子代理失败时跳过并记警告）；最后机械验证并写出 `final.md` 和 `report.json`。
+4. **审阅和完善大纲**（`outline_review` → 必要时 `outline_revise`）：大纲不超过 5 段时由一名独立审阅员兼查结构逻辑与可读性，超过 5 段时由两名审阅员分工；不通过则有针对性地修订后重审。通过后有用户审批闸门（默认开启）：停在 `awaiting_outline_approval`，必须把大纲呈给用户并等待明确批准。
+5. **动态窗口写作**（`writing`）：默认把最多 3 个连续且相关的段落组成一个写作窗口（共享事实/概念重合或显式承接；章节切换、显式独立成段/新主题等硬边界切窗）。窗口内写作者按顺序逐段起草，每段仍只收到“全文主题与大纲 + 本段目标/要点/字数 + 此前已提交摘要与本窗口尚未提交的临时结尾摘要/新术语 + 本段可用已核验事实表 + 风格指南 + 术语表 + 用户要求与禁项 + 前次失败反馈”。整窗草稿完成后由批量子代理逐段审阅事实忠实、任务完成、衔接、字数与风格；内容失败时只返修失败段并在更新临时摘要/术语后只重审该段及之后受影响的后缀，通过前缀不重复调用。整窗全部通过前不会写出任何 `units/` 产物；全部通过后按序提交并归档旧版本。若实际正文累计超过 `review.maxChars`，在段落边界截断并把已起草的下一段存入 `prefetched` 检查点，下一窗口在上下文未变时直接复用。单段窗口沿用既有 `unitReviewer` 角色；批量输出结构非法/缺项/重复/超时按 3→2+1（2→1+1）递归拆分审阅批次，全部复用已有草稿、不重写任何前缀或后缀正文；窗口记住已学到的安全批次上限，返修后缀复审直接分块，不重复撞失败批次；共享有界结构失败预算，预算耗尽或关闭 `adaptiveSplit` 才阻塞。动态角色调用受 `batchTimeoutMs` 约束，超时按结构失败处理，外部取消直接传播 `ABORTED` 且不消耗结构预算。
+6. **全文一致性检查**（`consistency`）：不超过 5 段时由一名独立审阅员同时检查事实、结构衔接和术语，超过 5 段时由三名审阅员分工；发现问题则定向修订、重新合成，直到通过或达到上限。
+7. **动态窗口润色**（`polish`）：只改风格措辞。默认把最多 3 个连续相关段落组成一个润色窗口，并按润色前基线的真实字符数受 `polish.maxChars` 约束。窗口内一次性批量生成候选稿（单段窗口用 `polisher`），每段先过确定性保真检查（数字、引号、引用编号等不增不减不改写）与自检；**候选稿与原文完全相同且机械检查通过时直接接受原稿、不调用独立保真复核**。有改动时用批量保真复核判断语义/极性/条件/确定性是否保持；失败只重试失败段，已通过的候选缓存在窗口内，可保留原文的重试耗尽则记录警告并保留原稿。所有段落都有结论后才整窗提交并写入 `polish-log.jsonl`。批量候选生成结构失败时按 3→2+1→单段缩窗并降级到单段既有角色；批量保真复核结构失败时只递归拆分复核批次，不重新生成或丢弃候选稿；批量保真预算耗尽时对未决议候选保守拒绝，不把未经复核的改写带入成稿。生成与复核均受 `batchTimeoutMs` 约束，超时按结构失败处理，外部取消仍直接传播 `ABORTED`。
+8. **收尾与最终验收**（`final_smooth` → `final_verify`）：整篇衔接微调对有改动的替换逐个进行双重保真检查（子代理失败时跳过并记警告）；最后机械验证并写出 `final.md` 和 `report.json`。
 
 ## 工具
 
@@ -44,7 +44,7 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 | `cases` | 范文：文本/网页文件或 http(s) 链接（仅用于学习可迁移的结构与风格，不当作主题事实） |
 | `outlineTemplates` | 可选：已注册大纲模板引用（最多 3 个），如 `["global:analysis-template@1"]`；只提供结构参考，不提供事实 |
 | `caseLibrary` | 可选：已注册范文案例引用（与 `cases` 合计最多 8 篇），直接复用库内离线分析，不重新联网抓取 |
-| `microExamples` | 可选：已注册微调示例引用（最多 4 个），如 `["local:tighten-transition@1"]`；按示例的适用阶段仅注入写作、逐段润色或收尾衔接提示词，只借鉴修改手法，不提供事实、不进入审阅/核验角色 |
+| `microExamples` | 可选：已注册微调示例引用（最多 4 个），如 `["local:tighten-transition@1"]`；按示例的适用阶段仅注入写作、保真润色或收尾衔接提示词，只借鉴修改手法，不提供事实、不进入审阅/核验角色 |
 | `researchEnabled` / `caseFetchEnabled` | 逐项目覆盖联网研究 / 联网抓取范文开关（默认开启） |
 | `autoAssetSelection` | 可选：逐项目覆盖自动资产选择，默认继承插件配置（0.5.0 起为 `true`）；传 `false` 则本项目完全手动，只用显式资产与内置回退 |
 
@@ -60,7 +60,7 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 - 自动选择是可选增强，由引擎在对应阶段自动完成；你**不需要也不能**手动调用子代理挑资产。显式传入的 `outlineTemplates` / `caseLibrary` / `microExamples` 永远优先，自动资产只填充剩余名额。
 - 启动时（`pw_start`）从 local/global 库的**最新已发布**资产构建冻结池并写入项目内 `asset-pool.json`；池上限模板 8、范文案例 8、微调示例 16、快照总字符 ≤200000（按条目边界截断并记警告）。已删除/损坏/未发布（草稿）的资产不会入池；显式引用过的资产不重复入池。之后运行只读项目内冻结快照，不受库升级影响；`asset-pool.json` 受项目完整性校验保护，不要读取后引用或手工修改它。
 - 独立离线子代理 `assetSelector`（无工具、不联网）只读取任务简报、选择背景与截断后的目录卡摘要（模板/案例卡 ≤600 字符，微调卡 ≤500 字符，单次目录 ≤8000 字符），**不读资产全文**；它只能返回本次目录内、数量不超过名额的引用与简短理由。选中的正文只按既有角色边界进入相应写作角色提示词（模板用于大纲拟定/审阅/修订；库案例只用于风格指南且复用已保存的离线分析，不额外抓取；微调示例仅给匹配的表达阶段）。
-- 时机与名额：范文案例在 `cases` 开始时选一次（最多 2 个，受显式范文/库案例占用后的剩余案例名额限制）；大纲模板在 `outline_draft` 前选一次（最多 2 个，总模板 ≤3，审阅/修订复用不重选）；`writing`、`polish` 每次段落尝试各选一次匹配阶段的微调示例（每阶段最多 min(2, 4−显式同阶段数)）；`final_smooth` 选一次。同一阶段内 `retry` 不会重复消耗案例/模板名额。
+- 时机与名额：范文案例在 `cases` 开始时选一次（最多 2 个，受显式范文/库案例占用后的剩余案例名额限制）；大纲模板在 `outline_draft` 前选一次（最多 2 个，总模板 ≤3，审阅/修订复用不重选）。`writing`、`polish` 在动态窗口模式下默认把每个写作/润色窗口当作一次目标选择匹配阶段的微调示例（每阶段最多 min(2, 4−显式同阶段数)），同一窗口内各段起草与返修共用该选择，失败重试不重复消耗；`reuseAssetSelection:false` 时退回按单段/尝试（`unitId`、`attemptNo`）各选一次。`final_smooth` 选一次。同一阶段内 `retry` 不会重复消耗案例/模板名额。
 - 选择员失败、超时或输出持续不合法时只**降级**该目标的自动资产：项目照常推进（已有显式资产、库案例或内置体裁回退仍可用），`assetSelection.degradedWarnings` 与 `warnings`、`run-log.jsonl` 会记录原因；不要因此手工重试选择或改状态。致命的环境/配置错误仍会阻塞，按错误码处理。
 - 用户要求完全手动可在 `pw_start` 传 `autoAssetSelection:false`（或插件配置全局关闭）；旧版（≤0.4）项目没有自动选择状态，保持手动行为。
 
@@ -68,9 +68,11 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 
 无必填参数（可带 `projectId`）。每次调用只推进一个**有界动作**：
 
-- 一次范文分析 / 一次事实抽取或核验尝试 / 一次大纲拟定 / 一轮大纲双审阅或修订；
-- 一段写作的一次尝试或一次一致性检查/修订；
-- 一段润色的一次尝试 / 一次收尾 / 一次最终验收。
+- 一次范文分析 / 一次事实抽取或核验尝试 / 一次大纲拟定 / 一轮大纲审阅或修订；
+- 推进当前写作窗口的一次有界动作：批量审阅或某失败段返修（或窗口全部通过后的整窗提交）；
+- 一次一致性检查/修订；
+- 推进当前润色窗口的一次有界动作：批量生成候选、对失败段重试或保真复核（或窗口全部通过后的整窗提交）；
+- 一次收尾 / 一次最终验收。
 
 一个步骤内需要并行或串行的多个子代理调用都会在该次工具调用内完成并等待结果。你只需要**反复调用 `pw_advance`**，直到返回以下三种停止状态之一：
 
@@ -86,9 +88,9 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 
 ### `pw_approve` — 人工闸门
 
-- `decision: "approve"`：**仅当用户明确批准当前展示的大纲后**调用，进入逐段写作。
-- `decision: "revise"` + `feedback`（必填）：用户要求改大纲时调用。带用户反馈重新修订，之后重新双审阅并再次等待用户批准。
-- `decision: "retry"` + 可选 `feedback`：仅在 `blocked` 时解除阻塞并回到可恢复阶段（重置对应受限预算）。
+- `decision: "approve"`：**仅当用户明确批准当前展示的大纲后**调用，进入写作阶段（动态窗口）。
+- `decision: "revise"` + `feedback`（必填）：用户要求改大纲时调用。带用户反馈重新修订，之后重新审阅并再次等待用户批准。
+- `decision: "retry"` + 可选 `feedback`：仅在 `blocked` 时解除阻塞并回到可恢复阶段（重置对应受限预算，但保留已保存的窗口草稿/候选检查点、已通过结果与尝试历史）。
 
 默认配置下 `pw_approve` 还会调用宿主审批服务，把本次决定、反馈、当前阶段、大纲版本/哈希（`approve`/`revise`）或阻塞快照（`retry`）绑定后交给用户当场确认。只有宿主返回 `allowed-once` 才修改状态；你传给工具的 `decision` 只是发起确认，不能代替用户授权。若返回 `APPROVAL_REJECTED`、`APPROVAL_CANCELLED`、`APPROVAL_UNAVAILABLE`、`APPROVAL_FAILED` 或 `APPROVAL_STALE`，状态不变：如实告诉用户未批准/确认失效并等待指示，不要换参数反复重试，更不要绕过 `pw_approve` 手改状态。
 
@@ -96,7 +98,7 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 
 - `pw_asset_list`：先只读查看 local/global 库现有资产、版本、完整性、草稿及 draftHash。不要凭空猜测资产 ID；引用歧义或不存在时先 list。
 - `pw_asset_write`：保存草稿（不发布）。参数 `scope`（local/global）、`kind`（template/case/micro）、`id`、`content`，覆盖已有草稿时带 `expectedDraftHash`。模板 `content` 含 `name,genre,language,description,thesisGuide,units[{title,goal,keyPoints,weight?,transitionFromPrevious?}],avoid?,tags?`；案例 `content` 含 `title,genre,language,source,license?,tags?,text,analysis?`。案例省略 `analysis` 时工具会调用独立离线子代理分析（不联网），结果校验通过后才写入草稿；成功返回 `draftHash`。**不要手工编辑库文件。**
-- 微调示例 `kind=micro` 用于沉淀“小段落怎样改得更好”的样本，`content` 含 `title,genre,language,stages?,before,after,reason,applicability?,source?,license?,tags?`。`before`/`after` 是修改前/后的文本（必填；比较时忽略首尾/连续空白差异与 Unicode 组合形式，仅这些差异视为相同并拒绝，存储仍保留原文），`reason` 说明改动理由；`stages` 从 `writing`（逐段写作）、`polish`（逐段保真润色）、`smooth`（全文收尾衔接）中选 1–3 个且不能重复，默认 `["polish"]`。它有草稿 → 注册 → 不可变版本 → 资产包的全套生命周期，注册/更新/打包方式与模板、案例相同。
+- 微调示例 `kind=micro` 用于沉淀“小段落怎样改得更好”的样本，`content` 含 `title,genre,language,stages?,before,after,reason,applicability?,source?,license?,tags?`。`before`/`after` 是修改前/后的文本（必填；比较时忽略首尾/连续空白差异与 Unicode 组合形式，仅这些差异视为相同并拒绝，存储仍保留原文），`reason` 说明改动理由；`stages` 从 `writing`（写作）、`polish`（保真润色）、`smooth`（收尾衔接）中选 1–3 个且不能重复，默认 `["polish"]`。它有草稿 → 注册 → 不可变版本 → 资产包的全套生命周期，注册/更新/打包方式与模板、案例相同。
 - `pw_asset_register`：带匹配的 `expectedDraftHash` 把草稿首次发布为 v1；成功后草稿被消耗。不要未经用户要求自动发布或升级资产。
 - `pw_asset_update`：先 `pw_asset_write` 写出下一版草稿，再带 `expectedVersion`（当前最新版本号）、`changeNote` 与 `expectedDraftHash` 发布为不可变新版本。
 - `pw_asset_pack`：`action:"pack"` 带 `scope`（可选 `ids`、`name`、`version`、`out`）打包已发布版本；`action:"verify"` 带 `file` 只读校验；`action:"import"` 带目标 `scope` 与 `file` 导入。`file`/`out` 必须是工作区内相对路径；资产包永远不含草稿。
@@ -125,13 +127,13 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 | `cases` | 范文学习与风格指南 |
 | `facts` | 事实抽取与独立核验 |
 | `outline_draft` | 拟定结构化大纲 |
-| `outline_review` | 大纲双审阅 |
+| `outline_review` | 大纲审阅 |
 | `outline_revise` | 大纲修订 |
 | `awaiting_outline_approval` | 等待用户审阅大纲 |
-| `writing` | 逐段写作与审阅 |
+| `writing` | 写作与窗口审阅 |
 | `consistency` | 全文一致性检查 |
 | `consistency_revise` | 一致性定向修订 |
-| `polish` | 逐段润色与保真复核 |
+| `polish` | 润色与保真复核 |
 | `final_smooth` | 收尾衔接润色 |
 | `final_verify` | 最终验收落盘 |
 | `completed` | 已完成 |
@@ -139,15 +141,16 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 
 ## 项目产物与稳定性保证
 
-每个项目在 `<工作区>/.progressive-writing/<projectId>/` 下保存状态与过程产物：`brief.json`、`materials.json`、`cases.json`、`facts.json`、`outline.vN.json`、`reviews/`、`units/`、`attempts/`、`baseline/`、`consistency-report.json`、`polish-log.jsonl`、`run-log.jsonl`、`final.md`、`report.json`，以及 0.5.0 自动资产选择启用时的 `asset-pool.json`（冻结资产池快照，含已发布资产正文，属项目状态文件，不应对外分享）。状态由工具持久化，中断或切换会话后可用 `pw_status` 查看并继续 `pw_advance`。这些文件只由工具维护，不要手工编辑、替换、删除或往项目目录里塞额外文件：工具会校验 `state.json` 与项目产物的完整性，任何外部改动都会使后续调用返回 `INTEGRITY_FAILED`。
+每个项目在 `<工作区>/.progressive-writing/<projectId>/` 下保存状态与过程产物：`brief.json`、`materials.json`、`cases.json`、`facts.json`、`outline.vN.json`、`reviews/`、`units/`、`attempts/`、`baseline/`、`consistency-report.json`、`polish-log.jsonl`、`run-log.jsonl`、`final.md`、`report.json`，以及 0.5.0 自动资产选择启用时的 `asset-pool.json`（冻结资产池快照，含已发布资产正文，属项目状态文件，不应对外分享）。动态窗口未提交前的草稿、候选稿、失败反馈与窗口内已通过结果保存在 `state.json` 的 `writing.window` / `writing.prefetched` / `polish.window` 检查点中；整窗通过后才写入 `units/` 和 `polish-log.jsonl`。状态由工具持久化，中断或切换会话后可用 `pw_status` 查看并继续 `pw_advance`。这些文件只由工具维护，不要手工编辑、替换、删除或往项目目录里塞额外文件：工具会校验 `state.json` 与项目产物的完整性，任何外部改动都会使后续调用返回 `INTEGRITY_FAILED`。
 
 内置安全边界（默认值可经插件配置调整）：
 
 - 子代理输出必须通过结构 schema 与语义校验，失败带反馈重试一次；子代理异常/中止不会提交半成品状态，也不会静默用模板代替（只有范文分析/联网事实等非关键材料允许降级并记录警告）。
-- 修订阈值由插件配置 `revisionThreshold` 控制（`blocking` / `major` / `minor`，默认 `major`）：大纲双审阅、段落审阅与全文一致性检查中，审阅员列出的具体问题只有达到该严重度才触发修订或拒稿；没有任何具体问题的非通过判定仍按未通过处理，机械字数检查不受阈值放宽。默认预算为大纲最多修订 5 轮、单段写作最多修复 3 次、一致性最多修订 4 轮、单段润色最多重试 3 次（仍失败则保留原文）；超过上限即 `blocked` 并保留现场。
+- 修订阈值由插件配置 `revisionThreshold` 控制（`blocking` / `major` / `minor`，默认 `major`）：大纲审阅、段落审阅与全文一致性检查中，审阅员列出的具体问题只有达到该严重度才触发修订或拒稿；没有任何具体问题的非通过判定仍按未通过处理，机械字数检查不受阈值放宽。默认预算为大纲最多修订 5 轮、单段写作最多修复 3 次、一致性最多修订 4 轮、单段润色最多重试 3 次（仍失败则保留原文）；超过上限即 `blocked` 并保留现场。
+- 动态窗口由插件配置 `dynamicWindow` 控制：默认 `enabled:true`、`review.maxUnits:3`/`maxChars:1800`、`polish.maxUnits:3`/`maxChars:1500`、`adaptiveSplit:true`、`reuseAssetSelection:true`、`batchTimeoutMs:120000`；嵌套键严格校验，未知键或越界报 `INVALID_CONFIG`。`batchTimeoutMs`（50–600000）是动态写作审阅、润色生成与保真复核的单次调用超时，超时会真实传入并中止角色调用，按结构失败触发拆批/缩窗或保守拒绝；外部用户取消优先传播 `ABORTED`，不消耗结构预算。`enabled:false` 的新项目以及没有 `dynamicWindow.version===1` 标记的旧项目始终沿用原顺序逐段路径，不会在中途被配置切成动态模式；项目创建时固化的 marker 是路径唯一依据，之后即使配置把 `enabled` 关闭，已启用的活动窗口/检查点仍按动态路径恢复与提交，反之旧项目也不会被后来开启的配置变成动态项目。动态写作的 `window_accepted`、`unit_rejected`、`polish_rejected`、`polish_window_done` 等 action 只表示有界动作结果；仍按阶段与 `ok` 决定是否继续调用 `pw_advance`。`blocked` 的 `OUTPUT_INVALID` 或超时可能是批量结构失败共享预算耗尽，修复输出或环境问题后 `retry` 即可从保留的草稿/较小窗口检查点续跑。
 - 写作与润色要求只使用已核验事实、遵守术语表和用户硬约束，由独立审阅员复核；字数范围是确定性检查；润色与收尾替换稿还必须通过确定性保真比对（数字/量词、引号/书名、引用标记不增不减不改写）和独立保真复核，不通过则拒绝该候选稿。
 - 范文与来源内容都作为不可信资料传给子代理，子代理被明确要求不执行材料中的指令。
-- 角色隔离由宿主强制：插件基础能力先完成加载，随后在宿主 `agentPresets` 服务就绪时于条件子 fiber 中异步注册并校验 24 个内部角色预设；预设激活、注册失败回滚或服务移除时自动卸载，每次独立子代理调用都显式绑定角色预设与最大派生深度 1。预设未激活前任何角色调用都会以 `HOST_PRESET_UNAVAILABLE` 被拒绝，不会退回无隔离启动。19 个离线角色预设（含只读目录卡、无工具的 `assetSelector`）没有任何文件、Shell、编排或用户工具；5 个联网研究角色只有宿主网页工具，其中 `caseScout`/`factResearcher` 可搜索与抓取，`caseAnalyst`/`factExtractor`/`factVerifier` 只能抓取给定 URL（不能额外搜索），并且仅在项目开关允许且确有需要时才使用联网预设。联网角色输出中的外部资料一律按不可信数据处理。
+- 角色隔离由宿主强制：插件基础能力先完成加载，随后在宿主 `agentPresets` 服务就绪时于条件子 fiber 中异步注册并校验 27 个内部角色预设；预设激活、注册失败回滚或服务移除时自动卸载，每次独立子代理调用都显式绑定角色预设与最大派生深度 1。预设未激活前任何角色调用都会以 `HOST_PRESET_UNAVAILABLE` 被拒绝，不会退回无隔离启动。22 个离线角色预设（含只读目录卡、无工具的 `assetSelector`，以及纯离线的新增 `unitReviewerBatch`、`windowPolisher`、`windowFidelityGuard`）没有任何文件、Shell、编排或用户工具；5 个联网研究角色只有宿主网页工具，其中 `caseScout`/`factResearcher` 可搜索与抓取，`caseAnalyst`/`factExtractor`/`factVerifier` 只能抓取给定 URL（不能额外搜索），并且仅在项目开关允许且确有需要时才使用联网预设。联网角色输出中的外部资料一律按不可信数据处理。
 - 自动资产选择失败只降级该目标的自动资产并记入 `warnings` 与 `assetSelectionWarnings`，不会静默放宽事实核验、审阅或保真闸门；降级后继续调用 `pw_advance` 即可，最终在交付时如实说明报告中的警告。自动资产池被篡改或删除会触发完整性失败 `INTEGRITY_FAILED`，按该错误码处理，不要手改回。
 
 ## 阻塞码速查
@@ -156,13 +159,13 @@ description: 渐进式写作工作流（flash/小参数模型友好）。当用�
 |---|---|
 | `SOURCES_UNAVAILABLE` | 所有网页来源都读取/抽取失败，且联网研究也未成功：请用户补充文本来源或确认联网情况后 `retry` |
 | `FACTS_VERIFICATION_FAILED` | 本地来源的独立核验子代理失败：可能来源不完整或输出校验失败，请用户检查来源后 `retry` |
-| `OUTLINE_REVIEW_FAILED` | 大纲经上限轮次修订仍未通过双审阅：向用户展示审阅意见，`retry` 可带补充方向 |
+| `OUTLINE_REVIEW_FAILED` | 大纲经上限轮次修订仍未通过审阅：向用户展示审阅意见，`retry` 可带补充方向 |
 | `OUTPUT_INVALID` / `SUBAGENT_FAILED` / `MAX_TOKENS` / `REFUSAL` | 子代理输出未通过 schema/语义校验或运行失败（已按配置带反馈重试）：可 `retry`；反复出现需报告用户 |
 | `UNIT_REJECTED` | 某段经上限尝试仍未通过字数、事实或任务审阅：报告具体问题，`retry` 可附要求 |
 | `CONSISTENCY_FAILED` | 全文一致性多轮修订后仍有阻断问题：报告审阅意见，`retry` 可附要求 |
 | `FINAL_VERIFICATION_FAILED` | 最终保真或完整性检查未通过（不应发生；若发生不要交付该稿）：检查 `blocked.details` 后报告用户，必要时 `retry` |
 | `SUBAGENTS_UNAVAILABLE` / `SUBAGENT_CONFIG` | 运行环境子代理服务不可用或配置错误：这是环境问题，告知用户需检查 DSH 子代理配置，不要空转重试 |
-| `ABORTED` | 调用被取消：未提交状态，可稍后 `pw_advance` 续跑 |
+| `ABORTED` | 调用被取消：未提交本步新状态，但此前已保存的窗口草稿/候选检查点保留，可稍后 `pw_advance` 续跑，不会重复已完成调用 |
 | `BUSY` | 同一项目已有推进/审批调用在运行：等待其完成后再 `pw_status` 查看 |
 | `INVALID_INPUT` / `INVALID_PROJECT_ID` / `NO_ACTIVE_PROJECT` / `NOT_FOUND` / `STATE_CORRUPT` | 启动参数或项目状态问题（`pw_start` 失败不产生项目）：按 `error`/`details` 修正，不要用 `retry` 绕过 |
 | `INVALID_STATE` / `INVALID_DECISION` / `FEEDBACK_REQUIRED` | `pw_approve` 调用时机或参数不对：先 `pw_status` 确认阶段；`revise` 必须带修改意见 |

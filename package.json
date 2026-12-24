@@ -1,6 +1,6 @@
 {
   "name": "dsh-progressive-writing",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Stable, fact-safe progressive writing workflow for small-parameter and flash models in DeepSeek Harness: deterministic stage pipeline driven by fresh structured-output subagents, a dual-scope global/local library of reusable outline templates, analyzed writing cases and staged micro rewriting examples with deterministic asset packs, and default-on budgeted automatic asset selection by an independent offline selector.",
   "homepage": "https://github.com/Antigen-1/dsh-progressive-writing#readme",
   "bugs": {

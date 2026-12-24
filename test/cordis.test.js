@@ -110,10 +110,10 @@ cordisTest('real Cordis: presets activate when the optional provider arrives and
 
   const provider = root.plugin({ name: 'late-agent-presets', apply(ctx) { ctx.provide('agentPresets', service) } })
   await withTimeout(provider, 2000, 'late provider')
-  await waitFor(() => service.live.size === 24, { label: '24 presets after late provider' })
+  await waitFor(() => service.live.size === 27, { label: '27 presets after late provider' })
   assert.equal(state.tools.length, 9)
   const expected = ROLE_NAMES.length
-  assert.equal(expected, 19)
+  assert.equal(expected, 22)
   assert.ok(service.live.has(presetIdFor('outlineArchitect', { network: false })))
   assert.ok(service.live.has(presetIdFor('factResearcher', { network: true })))
 
@@ -121,7 +121,7 @@ cordisTest('real Cordis: presets activate when the optional provider arrives and
   // its registered disposer and removes every preset from the registry.
   await withTimeout(provider.dispose(), 3000, 'provider disposal with child cleanup')
   await waitFor(() => service.live.size === 0, { label: 'preset cleanup after provider removal' })
-  assert.equal(service.removed.length, 24)
+  assert.equal(service.removed.length, 27)
   assert.equal(fiber.state, 2, 'base plugin stays active when only optional provider is removed')
   assert.equal(root.get('agentPresets'), undefined)
   await withTimeout(fiber.dispose(), 3000, 'base plugin disposal')
@@ -152,8 +152,8 @@ cordisTest('real Cordis: parent apply returns before a role resolve that waits f
   await withTimeout(parentFiber, 2000, 'plugin activation while role resolve waits on parent fiber')
   assert.equal(parentFiber.state, 2)
   assert.equal(state.tools.length, 9)
-  await waitFor(() => resolved.length === 24 && live.size === 24, { label: 'role presets resolved after parent became active' })
-  assert.equal(resolved.length, 24)
+  await waitFor(() => resolved.length === 27 && live.size === 27, { label: 'role presets resolved after parent became active' })
+  assert.equal(resolved.length, 27)
 
   await withTimeout(parentFiber.dispose(), 3000, 'parent plugin disposal')
   await waitFor(() => live.size === 0, { label: 'preset cleanup on parent disposal' })

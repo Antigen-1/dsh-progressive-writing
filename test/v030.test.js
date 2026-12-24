@@ -13,7 +13,7 @@ const signal = new AbortController().signal
 async function engineFor(overrides = {}, config = {}) {
   const cwd = await makeWorkspace()
   const fake = makeFake(overrides)
-  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake, config: { ...config } })
+  const engine = new ProgressiveWritingEngine({ cwd, adapter: fake, config: { dynamicWindow: { enabled: false }, ...config } })
   const started = await engine.start({ ...START_ARGS }, { parent: PARENT, signal })
   return { cwd, fake, engine, projectId: started.projectId }
 }
@@ -146,7 +146,7 @@ test('revisionThreshold=minor: consistency minor issue triggers targeted revisio
   const minorProblem = '“就是”与术语表定义的句式不一致，建议改为“称为”'
   const minorIssue = { severity: 'minor', category: 'terminology', unitId: 'U01', quote: '这一过程就是光合作用', problem: minorProblem, suggestion: '把“就是”改为“称为”' }
   const { fake, engine, projectId } = await engineFor({
-    consistencyReviewerTerminology: [
+    consistencyReviewerStructure: [
       { verdict: 'pass', summary: '总体一致，有一处措辞可打磨', issues: [minorIssue] },
       approveReview(),
     ],

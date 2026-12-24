@@ -101,6 +101,10 @@ export function makeFake(overrides = {}) {
       return { text: U02_TEXT, usedFactIds: ['F002'], endingSummary: '提升效率有价值，但也要关注成本与推广条件。', newTerms: [], openIssues: [] }
     },
     unitReviewer: () => ({ verdict: 'pass', summary: '本段完成目标，事实与衔接无误', issues: [] }),
+    unitReviewerBatch: (req) => {
+      const ids = [...String(req.prompt).matchAll(/<unit-review[^>]*unit-id="(U\d+)"/g)].map((m) => m[1])
+      return { reviews: ids.map((unitId) => ({ unitId, verdict: 'pass', summary: '本段完成目标，事实与衔接无误', issues: [] })) }
+    },
     consistencyReviewerFact: () => ({ verdict: 'pass', summary: '事实一致', issues: [] }),
     consistencyReviewerStructure: () => ({ verdict: 'pass', summary: '结构衔接流畅', issues: [] }),
     consistencyReviewerTerminology: () => ({ verdict: 'pass', summary: '术语一致', issues: [] }),
@@ -118,7 +122,23 @@ export function makeFake(overrides = {}) {
       f.finalTexts[id] = polishedText
       return { polishedText, changes: ['调整句尾表达，使语气更自然'], meaningPreserved: true }
     },
+    windowPolisher: (req, n, f) => {
+      const ids = [...String(req.prompt).matchAll(/<polish-task[^>]*unit-id="(U\d+)"/g)].map((m) => m[1])
+      return {
+        polished: ids.map((unitId) => {
+          const m = new RegExp(`<original-${unitId}>\\n([\\s\\S]*?)\\n</original-${unitId}>`).exec(String(req.prompt))
+          const original = m ? m[1] : (f.texts[unitId] ?? '')
+          const polishedText = polishOnce(original)
+          f.finalTexts[unitId] = polishedText
+          return { unitId, polishedText, changes: ['调整句尾表达，使语气更自然'], meaningPreserved: true }
+        }),
+      }
+    },
     fidelityGuard: () => ({ verdict: 'pass', summary: '未发现事实、数字、专名、引文或论断强度漂移', drifts: [] }),
+    windowFidelityGuard: (req) => {
+      const ids = [...String(req.prompt).matchAll(/<guard-task[^>]*unit-id="(U\d+)"/g)].map((m) => m[1])
+      return { reviews: ids.map((unitId) => ({ unitId, verdict: 'pass', summary: '未发现事实、数字、专名、引文或论断强度漂移', drifts: [] })) }
+    },
     finalSmoother: (req, n, f) => {
       const id = 'U02'
       const current = f.finalTexts[id]

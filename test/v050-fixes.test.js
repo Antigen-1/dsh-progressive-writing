@@ -15,7 +15,7 @@ const PARENT = { id: 'lead-v050-fixes' }
 const signal = new AbortController().signal
 
 function configFor(cwd, extra = {}) {
-  return normalizeConfig({ globalLibraryDir: join(cwd, 'global-library'), ...extra })
+  return normalizeConfig({ globalLibraryDir: join(cwd, 'global-library'), dynamicWindow: { enabled: false }, ...extra })
 }
 
 async function publish(cwd, config, scope, kind, id, content) {

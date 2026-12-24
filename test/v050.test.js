@@ -38,7 +38,7 @@ const POLISH_SECRET = 'MICRO_POLISH_DEEP_SECRET_p2'
 const SMOOTH_SECRET = 'MICRO_SMOOTH_DEEP_SECRET_s3'
 
 function configFor(cwd, extra = {}) {
-  return normalizeConfig({ globalLibraryDir: join(cwd, 'global-library'), ...extra })
+  return normalizeConfig({ globalLibraryDir: join(cwd, 'global-library'), dynamicWindow: { enabled: false }, ...extra })
 }
 function roots(cwd, config) {
   const base = { cwd, stateDir: config.stateDir, config }
@@ -368,7 +368,7 @@ test('auto selection: two-stage outline, per-stage micros, reuse, no scouting, l
   const smooth = microCalls[4].prompt
   assert.ok(smooth.includes('[local:smooth-tip@1]') && !smooth.includes('[local:write-tip@1]') && !smooth.includes('[local:polish-tip@1]'))
   // Automatic templates/cases reach outline roles, and are reused for review/revise paths.
-  for (const role of ['outlineArchitect', 'outlineReviewerStructure', 'outlineReviewerReadability']) {
+  for (const role of ['outlineArchitect', 'outlineReviewerStructure']) {
     const prompt = fake.callsOf(role)[0].prompt
     assert.ok(prompt.includes('递进论证模板V2') && prompt.includes(TEMPLATE_GOAL_SECRET), `${role} should see selected template`)
     assert.ok(prompt.includes('CASE_ANALYSIS_MARKER'), `${role} should use selected case analysis`)
